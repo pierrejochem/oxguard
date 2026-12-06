@@ -1,0 +1,43 @@
+/* oxguard dashboard: layout and page-specific rules only. Look and feel come from the design system. */
+.main { padding: var(--space-8) var(--space-8) var(--space-16); max-width: var(--content-max); width: 100%; min-width: 0; outline: none; }
+.main > * + * { margin-top: var(--space-4); }
+.main > .page-head { margin-top: 0; }
+@media (max-width: 860px) { .main { padding: var(--space-5) var(--space-4) var(--space-12); } }
+
+.side-status { margin-top: auto; padding: 0 var(--space-3); font-size: var(--text-xs); }
+.grid-main { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+.grid-2 { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+@media (max-width: 1100px) { .grid-main, .grid-2 { grid-template-columns: minmax(0, 1fr); } }
+
+.feed-scroll { max-height: 320px; overflow: auto; }
+.log li { grid-template-columns: 72px 72px 1fr; }
+@media (max-width: 520px) { .log li { grid-template-columns: 1fr; gap: 2px; } }
+
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-5); margin: 0; font-size: var(--text-sm); }
+.kv dt { color: var(--text-2); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+
+.cfg-layout { display: grid; gap: var(--space-4); grid-template-columns: 220px minmax(0, 1fr); align-items: start; }
+.cfg-layout ul.nav a { justify-content: space-between; }
+.cfg-grid .wide { grid-column: 1 / -1; }
+.cfg-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; }
+@media (max-width: 860px) { .cfg-layout { grid-template-columns: minmax(0, 1fr); } .cfg-layout ul.nav { flex-direction: row; flex-wrap: wrap; } }
+
+.tester textarea { min-height: 0; }
+.table td .tag { white-space: nowrap; }
+.btn svg, .nav-toggle svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; }
+.topbar .nav-toggle { width: 40px; height: 40px; }
+.table-wrap { -webkit-overflow-scrolling: touch; }
+.dialog .stack { margin-top: var(--space-2); }
+noscript p { padding: var(--space-6); }
+
+/* logo swaps with the theme: dark-bg mark by default, light-bg mark in light theme */
+.logo-light { display: none !important; }
+:root[data-theme="light"] .logo-dark { display: none !important; }
+:root[data-theme="light"] .logo-light { display: block !important; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) .logo-dark { display: none !important; }
+  :root:not([data-theme="dark"]):not([data-theme="light"]) .logo-light { display: block !important; }
+}
+.results > * + * { margin-top: var(--space-4); }

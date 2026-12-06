@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxguard design system showcase</title>
+<link rel="icon" href="../dashboard/ui/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+<style>
+  .pair { display: grid; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 1000px) { .pair { grid-template-columns: 1fr; } }
+  .scope { background: var(--bg); color: var(--text); padding: var(--space-8); min-width: 0; }
+  .scope > h1 { margin-bottom: var(--space-2); }
+  .scope section.sec { margin-top: var(--space-10); }
+  .scope section.sec > h2 { margin-bottom: var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  .row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+  .col { display: flex; flex-direction: column; gap: var(--space-3); }
+  .sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-3); }
+  .sw { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; font-size: var(--text-xs); }
+  .sw i { display: block; height: 44px; }
+  .sw span { display: block; padding: 6px 8px; background: var(--surface); font-family: var(--font-mono); }
+  .space-bar { height: 12px; background: var(--viz-1); border-radius: 2px; }
+  .box { width: 64px; height: 44px; background: var(--surface-2); border: 1px solid var(--border-strong); }
+  .demo-shell { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; display: grid; grid-template-columns: 200px 1fr; min-height: 240px; }
+  .demo-shell .sidebar { position: static; height: auto; border-right: 1px solid var(--border); }
+  .demo-shell .logo-l { display: none; }
+  [data-theme="light"] .demo-shell .logo-d { display: none; } [data-theme="light"] .demo-shell .logo-l { display: block; }
+  .demo-modal { position: static; display: block; margin: 0; }
+  .demo-toasts { position: static; width: auto; }
+  .dark-only-dummy { display: none; }
+</style>
+</head>
+<body>
+<div class="pair">
+  <div class="scope" data-theme="dark" id="dark"></div>
+  <div class="scope" data-theme="light" id="light"></div>
+</div>
+
+<template id="tpl">
+  <h1>oxguard design system</h1>
+  <p class="muted">Rendered in <span data-themename></span> theme. Ember is shown in swatches, one emphasis tile and the chart peak marker. In a real view it appears once.</p>
+
+  <section class="sec"><h2>Colour: primitives</h2>
+    <div class="sw-grid">
+      <div class="sw"><i style="background:var(--ox-ink-900)"></i><span>ink-900</span></div>
+      <div class="sw"><i style="background:var(--ox-ink-800)"></i><span>ink-800</span></div>
+      <div class="sw"><i style="background:var(--ox-ink-700)"></i><span>ink-700</span></div>
+      <div class="sw"><i style="background:var(--ox-steel-400)"></i><span>steel-400</span></div>
+      <div class="sw"><i style="background:var(--ox-steel-500)"></i><span>steel-500</span></div>
+      <div class="sw"><i style="background:var(--ox-paper-100)"></i><span>paper-100</span></div>
+      <div class="sw"><i style="background:var(--ox-paper-200)"></i><span>paper-200</span></div>
+      <div class="sw"><i style="background:var(--ox-ember-500)"></i><span>ember-500</span></div>
+      <div class="sw"><i style="background:var(--ox-ember-300)"></i><span>ember-300</span></div>
+      <div class="sw"><i style="background:var(--ox-ember-700)"></i><span>ember-700</span></div>
+      <div class="sw"><i style="background:var(--ox-mint-500)"></i><span>mint-500</span></div>
+      <div class="sw"><i style="background:var(--ox-mint-700)"></i><span>mint-700</span></div>
+      <div class="sw"><i style="background:var(--ox-amber-500)"></i><span>amber-500</span></div>
+      <div class="sw"><i style="background:var(--ox-amber-700)"></i><span>amber-700</span></div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Colour: semantic (theme aware)</h2>
+    <div class="sw-grid">
+      <div class="sw"><i style="background:var(--bg)"></i><span>--bg</span></div>
+      <div class="sw"><i style="background:var(--surface)"></i><span>--surface</span></div>
+      <div class="sw"><i style="background:var(--surface-2)"></i><span>--surface-2</span></div>
+      <div class="sw"><i style="background:var(--surface-inset)"></i><span>--surface-inset</span></div>
+      <div class="sw"><i style="background:var(--border)"></i><span>--border</span></div>
+      <div class="sw"><i style="background:var(--border-strong)"></i><span>--border-strong</span></div>
+      <div class="sw"><i style="background:var(--text)"></i><span>--text</span></div>
+      <div class="sw"><i style="background:var(--text-2)"></i><span>--text-2</span></div>
+      <div class="sw"><i style="background:var(--accent)"></i><span>--accent</span></div>
+      <div class="sw"><i style="background:var(--accent-text)"></i><span>--accent-text</span></div>
+      <div class="sw"><i style="background:var(--ok-text)"></i><span>--ok-text</span></div>
+      <div class="sw"><i style="background:var(--warn-text)"></i><span>--warn-text</span></div>
+      <div class="sw"><i style="background:var(--info-text)"></i><span>--info-text</span></div>
+      <div class="sw"><i style="background:var(--focus-ring)"></i><span>--focus-ring</span></div>
+    </div>
+    <h3 style="margin:24px 0 8px">Data-viz palette</h3>
+    <div class="sw-grid">
+      <div class="sw"><i style="background:var(--viz-1)"></i><span>viz-1</span></div><div class="sw"><i style="background:var(--viz-2)"></i><span>viz-2</span></div>
+      <div class="sw"><i style="background:var(--viz-3)"></i><span>viz-3</span></div><div class="sw"><i style="background:var(--viz-4)"></i><span>viz-4</span></div>
+      <div class="sw"><i style="background:var(--viz-5)"></i><span>viz-5</span></div><div class="sw"><i style="background:var(--viz-6)"></i><span>viz-6</span></div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Typography</h2>
+    <div class="col">
+      <div style="font-size:var(--text-2xl);font-weight:800;letter-spacing:var(--tracking-tight)">Block the brute force. 2xl / 32</div>
+      <div style="font-size:var(--text-xl);font-weight:700;letter-spacing:var(--tracking-tight)">See it happen. xl / 24</div>
+      <div style="font-size:var(--text-lg);font-weight:700">Guard the gate. lg / 18</div>
+      <div style="font-size:var(--text-md)">Body text, md / 15. Bans an IP after five failed logins.</div>
+      <div style="font-size:var(--text-sm)">Dense UI text, sm / 13.</div>
+      <div class="eyebrow">Eyebrow, xs / 12</div>
+      <div class="mono">203.0.113.9 &nbsp; sshd &nbsp; nginx-http-auth &nbsp; /var/log/auth.log</div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Spacing, radius, elevation</h2>
+    <div class="col" style="gap:6px">
+      <div class="row"><code style="width:70px">space-1</code><div class="space-bar" style="width:4px"></div></div>
+      <div class="row"><code style="width:70px">space-2</code><div class="space-bar" style="width:8px"></div></div>
+      <div class="row"><code style="width:70px">space-4</code><div class="space-bar" style="width:16px"></div></div>
+      <div class="row"><code style="width:70px">space-6</code><div class="space-bar" style="width:24px"></div></div>
+      <div class="row"><code style="width:70px">space-8</code><div class="space-bar" style="width:32px"></div></div>
+      <div class="row"><code style="width:70px">space-12</code><div class="space-bar" style="width:48px"></div></div>
+      <div class="row"><code style="width:70px">space-16</code><div class="space-bar" style="width:64px"></div></div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <div class="box" style="border-radius:var(--radius-xs)"></div><div class="box" style="border-radius:var(--radius-sm)"></div><div class="box" style="border-radius:var(--radius-md)"></div><div class="box" style="border-radius:var(--radius-lg)"></div><div class="box" style="border-radius:var(--radius-pill)"></div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <div class="card" style="padding:16px;box-shadow:var(--shadow-1)">shadow-1</div><div class="card" style="padding:16px;box-shadow:var(--shadow-2)">shadow-2</div><div class="card" style="padding:16px;box-shadow:var(--shadow-3)">shadow-3</div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Buttons</h2>
+    <div class="row"><button class="btn btn-primary">Save</button><button class="btn">Cancel</button><button class="btn btn-ghost">Ghost</button><button class="btn btn-ok">Unban</button><button class="btn btn-danger">Ban IP</button><button class="btn" disabled>Disabled</button><button class="btn btn-sm">Small</button></div>
+  </section>
+
+  <section class="sec"><h2>Form controls</h2>
+    <div class="form-grid">
+      <label class="field"><span class="label">Text input</span><input class="input mono" value="203.0.113.50"><span class="hint">Hint text sits below.</span></label>
+      <label class="field"><span class="label">Invalid</span><input class="input" aria-invalid="true" value="abc"><span class="field-error">Use a whole number of at least 1.</span></label>
+      <label class="field"><span class="label">Select</span><select class="select"><option>auto</option><option>systemd</option></select></label>
+      <label class="field"><span class="label">Disabled</span><input class="input" disabled value="read only"></label>
+      <label class="field" style="grid-column:1/-1"><span class="label">Textarea</span><textarea class="textarea mono">/var/log/auth.log</textarea></label>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <label class="switch"><input type="checkbox" role="switch" checked><span class="switch-track"></span><span>Enabled</span></label>
+      <label class="switch"><input type="checkbox" role="switch"><span class="switch-track"></span><span>Off</span></label>
+      <label class="check"><input type="checkbox" checked> Checkbox</label>
+      <div class="segmented" role="radiogroup" aria-label="Window"><label><input type="radio" name="seg" checked><span>1h</span></label><label><input type="radio" name="seg"><span>6h</span></label><label><input type="radio" name="seg"><span>24h</span></label></div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Badges and status pills</h2>
+    <div class="row"><span class="badge badge-ok">running</span><span class="badge badge-warn">stopped</span><span class="badge badge-danger">banned</span><span class="badge badge-info">reload</span><span class="badge badge-neutral">disabled</span><span class="tag">sshd</span><span class="kbd">Esc</span></div>
+  </section>
+
+  <section class="sec"><h2>Cards and stat tiles</h2>
+    <div class="stat-grid">
+      <div class="card stat"><div class="stat-label">Currently banned</div><div class="stat-value">15</div><div class="stat-note">73 bans in total</div></div>
+      <div class="card stat"><div class="stat-label">Jails active</div><div class="stat-value">5</div><div class="stat-note">of 6 configured</div></div>
+      <div class="card stat stat-emphasis"><div class="stat-label">Emphasis (ember, use once)</div><div class="stat-value">33</div><div class="stat-note">9 in the last hour</div></div>
+    </div>
+    <div class="card" style="margin-top:16px"><div class="card-head"><h2>Card title</h2><span class="muted">meta</span></div><div class="card-body">Card body copy. Cards group one idea.</div></div>
+  </section>
+
+  <section class="sec"><h2>Table</h2>
+    <div class="card card-flush"><div class="card-body"><div class="table-wrap" style="--table-max-h:190px"><table class="table">
+      <caption class="sr-only">Active bans</caption>
+      <thead><tr><th scope="col">IP</th><th scope="col">Jail</th><th scope="col">Expires in</th><th scope="col" class="num">Failures</th><th scope="col"></th></tr></thead>
+      <tbody>
+        <tr><td class="ip">203.0.113.42</td><td><span class="tag">sshd</span></td><td>12m</td><td class="num">8</td><td class="actions"><button class="btn btn-sm btn-ok">Unban</button></td></tr>
+        <tr><td class="ip">198.51.100.7</td><td><span class="tag">nginx-botsearch</span></td><td>1h 9m</td><td class="num">12</td><td class="actions"><button class="btn btn-sm btn-ok">Unban</button></td></tr>
+        <tr><td class="ip">192.0.2.199</td><td><span class="tag">postfix-sasl</span></td><td>3h</td><td class="num">6</td><td class="actions"><button class="btn btn-sm btn-ok">Unban</button></td></tr>
+        <tr><td class="ip">203.0.113.5</td><td><span class="tag">recidive</span></td><td><span class="badge badge-warn no-dot">permanent</span></td><td class="num">3</td><td class="actions"><button class="btn btn-sm btn-ok">Unban</button></td></tr>
+      </tbody></table></div></div></div>
+  </section>
+
+  <section class="sec"><h2>Tabs</h2>
+    <div class="tabs" role="tablist" aria-label="Demo tabs"><button class="tab" role="tab" aria-selected="true">Banned</button><button class="tab" role="tab" aria-selected="false">Log paths</button><button class="tab" role="tab" aria-selected="false">Config</button></div>
+    <div class="tabpanel muted">Panel content.</div>
+  </section>
+
+  <section class="sec"><h2>Navigation</h2>
+    <div class="demo-shell"><div class="sidebar"><img class="logo-d" src="../dashboard/ui/logo.svg" alt="oxguard" height="28" style="height:28px"><img class="logo-l" src="../dashboard/ui/logo-light.svg" alt="oxguard" style="height:28px"><ul class="nav"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Jails</a></li><li><a href="#">Bans</a></li></ul></div><div style="padding:16px" class="muted">Page content</div></div>
+  </section>
+
+  <section class="sec"><h2>Alerts and toasts</h2>
+    <div class="col">
+      <div class="alert alert-info">Reload to apply the saved override.</div>
+      <div class="alert alert-warn">maxretry below 3 can lock out users who mistype a password.</div>
+      <div class="alert alert-danger">bantime is not a valid duration.</div>
+      <div class="alert alert-ok">Valid. The daemon accepts this configuration.</div>
+      <div class="toast-region demo-toasts"><div class="toast toast-ok"><div class="toast-msg">Unbanned 203.0.113.9.</div></div><div class="toast toast-error"><div class="toast-msg">203.0.113.9 is not banned in sshd.</div></div></div>
+    </div>
+  </section>
+
+  <section class="sec"><h2>Dialog</h2>
+    <div class="dialog demo-modal" role="group" aria-label="Dialog example"><div class="dialog-head"><h2>Unban 203.0.113.9?</h2></div><div class="dialog-body"><p>203.0.113.9 will be allowed through again in sshd. It can be banned again if it keeps failing.</p></div><div class="dialog-foot"><button class="btn">Cancel</button><button class="btn btn-primary">Unban</button></div></div>
+  </section>
+
+  <section class="sec"><h2>Empty state and skeleton</h2>
+    <div class="card"><div class="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM5.6 5.6l12.8 12.8"/></svg><div class="empty-title">No bans right now</div><p>The gate is quiet.</p></div></div>
+    <div class="card" style="margin-top:16px"><div class="card-body" aria-hidden="true"><span class="skeleton skeleton-line" style="width:80%"></span><span class="skeleton skeleton-line" style="width:60%"></span><span class="skeleton skeleton-line" style="width:70%"></span></div></div>
+  </section>
+
+  <section class="sec"><h2>Code and log</h2>
+    <pre class="code">^Failed password for (?:invalid user )?&lt;F-USER&gt;\S+&lt;/F-USER&gt; from &lt;HOST&gt;
+<span class="diff-del">- maxretry = 5</span><span class="diff-add">+ maxretry = 3</span></pre>
+    <div class="card card-flush" style="margin-top:16px"><div class="card-body"><ol class="log" style="padding:0;margin:0"><li><time>15:52:56</time><span class="badge badge-warn no-dot">failure</span><span class="msg"><span class="tag">sshd</span> <span class="ip">203.0.113.9</span> <span class="muted">Found 203.0.113.9</span></span></li><li><time>15:52:16</time><span class="badge badge-danger no-dot">ban</span><span class="msg"><span class="tag">sshd</span> <span class="ip">203.0.113.23</span> <span class="muted">Ban after 5 failures</span></span></li></ol></div></div>
+  </section>
+
+  <section class="sec"><h2>Charts</h2>
+    <div class="card"><div class="card-body">
+      <svg class="chart" viewBox="0 0 400 140" role="img" aria-label="Sample area chart: failures peak near the middle">
+        <line class="grid" x1="30" x2="390" y1="20" y2="20"/><line class="grid" x1="30" x2="390" y1="60" y2="60"/><line class="grid" x1="30" x2="390" y1="100" y2="100"/>
+        <text x="24" y="24" text-anchor="end">20</text><text x="24" y="64" text-anchor="end">10</text><text x="24" y="104" text-anchor="end">0</text>
+        <path class="area-1" d="M30 100L90 90L150 95L210 30L240 80L300 92L390 88L390 100L30 100Z"/><path class="line-1" d="M30 100L90 90L150 95L210 30L240 80L300 92L390 88"/>
+        <path class="area-2" d="M30 100L150 100L210 80L240 98L390 100Z"/><path class="line-2" d="M30 100L150 100L210 80L240 98L390 100"/>
+        <circle class="peak" cx="210" cy="30" r="4"/>
+      </svg>
+      <ul class="legend"><li><span class="swatch"></span>Failures</li><li><span class="swatch swatch-2"></span>Bans</li><li><span class="swatch swatch-hl"></span>Peak (ember)</li></ul>
+      <div style="margin-top:12px" class="row">Sparkline: <svg class="sparkline" viewBox="0 0 96 24" aria-hidden="true"><path d="M0 20L16 14L32 18L48 6L64 12L80 9L96 16"/></svg></div>
+      <div style="margin-top:12px"><div class="bar-row"><span class="ip">sshd</span><div class="meter"><span style="width:85%"></span></div><span>14</span></div><div class="bar-row"><span class="ip">nginx-botsearch</span><div class="meter"><span style="width:55%"></span></div><span>9</span></div></div>
+    </div></div>
+  </section>
+
+  <section class="sec"><h2>Tooltip</h2>
+    <div class="row"><button class="btn" data-tip="Stops the jail, keeps current bans">Hover or focus me</button></div>
+  </section>
+</template>
+
+<script>
+  const tpl = document.getElementById('tpl');
+  for (const id of ['dark', 'light']) {
+    const el = document.getElementById(id);
+    el.append(tpl.content.cloneNode(true));
+    el.querySelector('[data-themename]').textContent = id;
+  }
+</script>
+</body>
+</html>

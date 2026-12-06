@@ -1,0 +1,443 @@
+//! HTTP API, Prometheus endpoint and the embedded dashboard.
+
+use crate::engine::{build_jail, now, Engine};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event as Sse, KeepAlive, Sse as SseResp};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use oxguard_core::filter::{Filter, FilterDef, Outcome, UseDns};
+use oxguard_core::ini::{ConfigDir, Ini, Options};
+use oxguard_core::jail::JailConfig;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+
+#[derive(Clone)]
+pub struct App {
+    pub engine: Engine,
+    pub token: Arc<String>,
+}
+
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<oxguard_core::Error> for ApiError {
+    fn from(e: oxguard_core::Error) -> Self {
+        use oxguard_core::Error as E;
+        let code = match e {
+            E::NotFound { .. } => StatusCode::NOT_FOUND,
+            E::Invalid { .. } | E::Regex { .. } | E::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        ApiError(code, e.to_string())
+    }
+}
+
+type ApiResult<T = Json<Value>> = Result<T, ApiError>;
+
+fn ok() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+/// Compare in constant time (length leaks, content does not).
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn auth(State(app): State<App>, req: Request, next: Next) -> Response {
+    let given = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if !ct_eq(given.as_bytes(), app.token.as_bytes()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "missing or wrong API token" }))).into_response();
+    }
+    next.run(req).await
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut r = next.run(req).await;
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+    );
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    r
+}
+
+macro_rules! asset {
+    ($path:literal, $mime:literal) => {
+        ([(header::CONTENT_TYPE, $mime), (header::CACHE_CONTROL, "no-cache")], include_str!($path))
+    };
+}
+
+/// Build the router.
+pub fn router(app: App) -> Router {
+    let api = Router::new()
+        .route("/status", get(status))
+        .route("/jails", get(jails))
+        .route("/jails/:name", get(jail))
+        .route("/jails/:name/ban", post(ban))
+        .route("/jails/:name/unban", post(unban))
+        .route("/jails/:name/start", post(start))
+        .route("/jails/:name/stop", post(stop))
+        .route("/bans", get(bans))
+        .route("/top", get(top))
+        .route("/timeseries", get(timeseries))
+        .route("/events", get(events))
+        .route("/config", get(config))
+        .route("/config/jails/:name", put(put_jail))
+        .route("/config/global", put(put_global))
+        .route("/config/validate", post(validate))
+        .route("/reload", post(reload))
+        .route("/filters/:name", get(filter_get))
+        .route("/filters/test", post(filter_test))
+        .layer(middleware::from_fn_with_state(app.clone(), auth));
+    Router::new()
+        .route("/", get(|| async { asset!("../../../dashboard/ui/index.html", "text/html; charset=utf-8") }))
+        .route("/assets/tokens.css", get(|| async { asset!("../../../design-system/tokens.css", "text/css") }))
+        .route("/assets/components.css", get(|| async { asset!("../../../design-system/components.css", "text/css") }))
+        .route("/assets/app.css", get(|| async { asset!("../../../dashboard/ui/app.css", "text/css") }))
+        .route("/assets/app.js", get(|| async { asset!("../../../dashboard/ui/app.js", "text/javascript") }))
+        .route("/assets/api.js", get(|| async { asset!("../../../dashboard/ui/api.js", "text/javascript") }))
+        .route("/assets/ui.js", get(|| async { asset!("../../../dashboard/ui/ui.js", "text/javascript") }))
+        .route("/assets/views.js", get(|| async { asset!("../../../dashboard/ui/views.js", "text/javascript") }))
+        .route("/assets/views2.js", get(|| async { asset!("../../../dashboard/ui/views2.js", "text/javascript") }))
+        .route("/assets/mock.js", get(|| async { asset!("../../../dashboard/ui/mock.js", "text/javascript") }))
+        .route("/assets/logo.svg", get(|| async { asset!("../../../dashboard/ui/logo.svg", "image/svg+xml") }))
+        .route("/assets/logo-light.svg", get(|| async { asset!("../../../dashboard/ui/logo-light.svg", "image/svg+xml") }))
+        .route("/assets/favicon.svg", get(|| async { asset!("../../../dashboard/ui/favicon.svg", "image/svg+xml") }))
+        .route("/metrics", get(metrics).layer(middleware::from_fn_with_state(app.clone(), auth)))
+        .nest("/api/v1", api)
+        .layer(middleware::from_fn(security_headers))
+        .with_state(app)
+}
+
+async fn status(State(a): State<App>) -> Json<Value> {
+    Json(a.engine.status())
+}
+
+async fn jails(State(a): State<App>) -> Json<Value> {
+    Json(Value::Array(a.engine.jails().iter().map(|j| a.engine.jail_json(j, false)).collect()))
+}
+
+async fn jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    let j = a.engine.jail(&n)?;
+    Ok(Json(a.engine.jail_json(&j, true)))
+}
+
+#[derive(Deserialize)]
+struct IpBody {
+    ip: String,
+}
+
+fn parse_ip(s: &str) -> Result<IpAddr, ApiError> {
+    oxguard_core::net::parse_ip(s).ok_or_else(|| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("`{s}` is not an IP address")))
+}
+
+async fn ban(State(a): State<App>, Path(n): Path<String>, Json(b): Json<IpBody>) -> ApiResult {
+    a.engine.ban_ip(&n, parse_ip(&b.ip)?).await?;
+    Ok(ok())
+}
+
+async fn unban(State(a): State<App>, Path(n): Path<String>, Json(b): Json<IpBody>) -> ApiResult {
+    a.engine.unban_ip(&n, parse_ip(&b.ip)?).await?;
+    Ok(ok())
+}
+
+async fn start(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    a.engine.start_jail(&n).await?;
+    Ok(ok())
+}
+
+async fn stop(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    a.engine.stop_jail(&n).await?;
+    Ok(ok())
+}
+
+#[derive(Deserialize)]
+struct BansQ {
+    q: Option<String>,
+    jail: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn bans(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
+    let v = a.engine.all_bans(q.q.as_deref().unwrap_or(""), q.jail.as_deref().unwrap_or(""), q.limit.unwrap_or(500).min(5000));
+    Json(serde_json::to_value(v).unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct WinQ {
+    window: Option<i64>,
+    limit: Option<usize>,
+}
+
+async fn top(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
+    let r = a.engine.db().await.top(now(), q.window.unwrap_or(3600).clamp(60, 31_536_000), q.limit.unwrap_or(10).min(100)).await?;
+    Ok(Json(serde_json::to_value(r).unwrap_or_default()))
+}
+
+async fn timeseries(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
+    let window = q.window.unwrap_or(3600).clamp(60, 31_536_000);
+    let step = (window / 60).max(1);
+    let pts = a.engine.db().await.timeseries(now(), window, step).await?;
+    Ok(Json(json!({ "step_s": step, "points": pts })))
+}
+
+async fn events(State(a): State<App>) -> impl IntoResponse {
+    let stream = BroadcastStream::new(a.engine.subscribe()).filter_map(|e| e.ok()).map(|e| {
+        Ok::<_, std::convert::Infallible>(Sse::default().data(serde_json::to_string(&e).unwrap_or_default()))
+    });
+    SseResp::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn config(State(a): State<App>) -> Json<Value> {
+    let cfg = a.engine.config_dir();
+    let g = a.engine.global();
+    let mut jails = BTreeMap::new();
+    for j in a.engine.jails() {
+        jails.insert(j.cfg.name.clone(), j.cfg.options.clone());
+    }
+    Json(json!({
+        "global": { "loglevel": g.loglevel, "dbpurgeage": format!("{}", g.dbpurgeage) },
+        "jails": jails,
+        "filters": cfg.list_names("filter.d"),
+        "actions": cfg.list_names("action.d"),
+    }))
+}
+
+fn valid_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) && !n.starts_with('.')
+}
+
+fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '?' | '=' | '/'))
+}
+
+#[derive(Deserialize)]
+struct OptionsBody {
+    options: BTreeMap<String, String>,
+}
+
+/// Check that `options` applied to jail `name` produce a loadable jail.
+fn check_jail(a: &App, name: &str, options: &BTreeMap<String, String>) -> Result<Vec<String>, ApiError> {
+    let mut o: Options = a.engine.jail(name).map(|j| j.cfg.options.clone()).unwrap_or_default();
+    for (k, v) in options {
+        if !valid_key(k) {
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("invalid option name `{k}`")));
+        }
+        if v.contains('\0') {
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("option `{k}` contains a NUL byte")));
+        }
+        o.insert(k.clone(), v.clone());
+    }
+    let jc = JailConfig::from_options(name, o)?;
+    let mut warnings = Vec::new();
+    if jc.enabled && jc.logpaths.is_empty() && jc.backend == oxguard_core::jail::Backend::Polling {
+        warnings.push("jail is enabled but has no logpath".to_string());
+    }
+    for p in &jc.logpaths {
+        if crate::tail::expand_glob(p).iter().all(|f| !f.exists()) {
+            warnings.push(format!("logpath {p} matches no existing file"));
+        }
+    }
+    build_jail(a.engine.config_dir(), jc)?;
+    Ok(warnings)
+}
+
+fn write_local(cfg: &ConfigDir, rel_dir: &str, file: &str, section: &str, options: &BTreeMap<String, String>) -> Result<String, ApiError> {
+    let dir = cfg.root.join(rel_dir);
+    let path = dir.join(file);
+    let internal = |e: std::io::Error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display()));
+    std::fs::create_dir_all(&dir).map_err(internal)?;
+    let mut ini = match std::fs::read_to_string(&path) {
+        Ok(t) => Ini::parse(&t, &path.display().to_string())?,
+        Err(_) => Ini::default(),
+    };
+    ini.sections.entry(section.to_string()).or_default().extend(options.clone());
+    let mut out = String::from("# managed by the oxguard dashboard\n");
+    for (name, opts) in &ini.sections {
+        out.push_str(&format!("\n[{name}]\n"));
+        for (k, v) in opts {
+            out.push_str(&format!("{k} = {}\n", v.replace('\n', "\n    ")));
+        }
+    }
+    let tmp = dir.join(format!(".{file}.tmp"));
+    std::fs::write(&tmp, out).map_err(internal)?;
+    std::fs::rename(&tmp, &path).map_err(internal)?;
+    Ok(path.display().to_string())
+}
+
+async fn put_jail(State(a): State<App>, Path(n): Path<String>, Json(b): Json<OptionsBody>) -> ApiResult {
+    if !valid_name(&n) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+    }
+    a.engine.jail(&n)?;
+    check_jail(&a, &n, &b.options)?;
+    let path = write_local(a.engine.config_dir(), "jail.d", &format!("{n}.local"), &n, &b.options)?;
+    Ok(Json(json!({ "ok": true, "path": path })))
+}
+
+async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResult {
+    for (k, v) in &b.options {
+        if !matches!(k.as_str(), "loglevel" | "dbpurgeage") {
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("unsupported global option `{k}`")));
+        }
+        if k == "dbpurgeage" {
+            oxguard_core::jail::parse_time_span(v)?;
+        }
+    }
+    let path = write_local(a.engine.config_dir(), "fail2ban.d", "oxguard.local", "Definition", &b.options)?;
+    Ok(Json(json!({ "ok": true, "path": path })))
+}
+
+#[derive(Deserialize)]
+struct ValidateBody {
+    jail: String,
+    options: BTreeMap<String, String>,
+}
+
+async fn validate(State(a): State<App>, Json(b): Json<ValidateBody>) -> Json<Value> {
+    match check_jail(&a, &b.jail, &b.options) {
+        Ok(w) => Json(json!({ "ok": true, "warnings": w })),
+        Err(e) => Json(json!({ "ok": false, "errors": [e.1] })),
+    }
+}
+
+async fn reload(State(a): State<App>) -> ApiResult {
+    let errors = a.engine.reload().await?;
+    if errors.is_empty() {
+        Ok(ok())
+    } else {
+        Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, errors.join("; ")))
+    }
+}
+
+async fn filter_get(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    if !valid_name(&n) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid filter name".into()));
+    }
+    let d = FilterDef::load(a.engine.config_dir(), &n, &Options::new())?;
+    Ok(Json(json!({
+        "name": d.name, "prefregex": d.prefregex, "failregex": d.failregex,
+        "ignoreregex": d.ignoreregex, "datepattern": d.datepattern,
+    })))
+}
+
+#[derive(Deserialize)]
+struct TestBody {
+    filter: Option<String>,
+    failregex: Option<Vec<String>>,
+    prefregex: Option<String>,
+    ignoreregex: Option<Vec<String>>,
+    datepattern: Option<String>,
+    lines: Vec<String>,
+}
+
+async fn filter_test(State(a): State<App>, Json(b): Json<TestBody>) -> ApiResult {
+    if b.lines.len() > 1000 || b.lines.iter().any(|l| l.len() > 16_384) {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "at most 1000 lines of 16 KiB".into()));
+    }
+    let cfg = a.engine.config_dir().clone();
+    let res = tokio::task::spawn_blocking(move || -> oxguard_core::Result<Value> {
+        let mut f = match &b.filter {
+            Some(name) if !name.is_empty() => {
+                if !valid_name(name.split('[').next().unwrap_or("")) {
+                    return Err(oxguard_core::Error::Invalid { what: "filter", detail: name.clone() });
+                }
+                Filter::compile(FilterDef::load(&cfg, name, &Options::new())?, UseDns::Raw)?
+            }
+            _ => Filter::from_parts(
+                b.prefregex.clone().filter(|s| !s.trim().is_empty()),
+                b.failregex.clone().unwrap_or_default(),
+                b.ignoreregex.clone().unwrap_or_default(),
+                b.datepattern.clone().filter(|s| !s.trim().is_empty()),
+            )?,
+        };
+        let t = now();
+        let results: Vec<Value> = b
+            .lines
+            .iter()
+            .map(|l| match f.process_line(l, t) {
+                Outcome::Failure(x) => json!({
+                    "line": l, "matched": true, "ignored": false,
+                    "host": x.ip.map(|i| i.to_string()).unwrap_or(x.id.clone()),
+                    "groups": x.groups.iter().filter(|(k, _)| !matches!(k.as_str(), "ip4" | "ip6" | "dns" | "fid" | "content" | "mlfid")).collect::<BTreeMap<_, _>>(),
+                    "time": x.time as i64, "error": null,
+                }),
+                Outcome::Ignored => json!({ "line": l, "matched": false, "ignored": true, "host": null, "groups": {}, "time": null, "error": null }),
+                Outcome::NoMatch => json!({ "line": l, "matched": false, "ignored": false, "host": null, "groups": {}, "time": null, "error": null }),
+            })
+            .collect();
+        Ok(json!({ "results": results, "errors": [] }))
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match res {
+        Ok(v) => Ok(Json(v)),
+        Err(e) => Ok(Json(json!({ "results": [], "errors": [e.to_string()] }))),
+    }
+}
+
+async fn metrics(State(a): State<App>) -> impl IntoResponse {
+    let m = a.engine.metrics();
+    let mut s = String::new();
+    let mut counter = |name: &str, help: &str, v: u64| {
+        s.push_str(&format!("# HELP {name} {help}\n# TYPE {name} counter\n{name} {v}\n"));
+    };
+    counter("oxguard_lines_total", "Log lines read.", m.lines.load(Ordering::Relaxed));
+    counter("oxguard_failures_total", "Failures counted.", m.failures.load(Ordering::Relaxed));
+    counter("oxguard_bans_total", "Bans issued.", m.bans.load(Ordering::Relaxed));
+    counter("oxguard_unbans_total", "Bans lifted.", m.unbans.load(Ordering::Relaxed));
+    counter("oxguard_action_errors_total", "Failed ban actions.", m.action_errors.load(Ordering::Relaxed));
+    s.push_str("# HELP oxguard_jail_banned Currently banned addresses per jail.\n# TYPE oxguard_jail_banned gauge\n");
+    for j in a.engine.jails() {
+        let v = a.engine.jail_json(&j, false);
+        s.push_str(&format!("oxguard_jail_banned{{jail=\"{}\"}} {}\n", j.cfg.name.replace(['\\', '"', '\n'], "_"), v["currently_banned"]));
+    }
+    s.push_str(&format!("# TYPE oxguard_uptime_seconds gauge\noxguard_uptime_seconds {}\n", a.engine.uptime()));
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_time_compare() {
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn name_rules() {
+        assert!(valid_name("sshd"));
+        assert!(valid_name("nginx-http-auth.v2"));
+        assert!(!valid_name("../etc/passwd"));
+        assert!(!valid_name(".hidden"));
+        assert!(!valid_name(""));
+        assert!(valid_key("bantime.increment"));
+        assert!(!valid_key("a b"));
+        assert!(!valid_key("a\nb"));
+    }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=oxguard intrusion prevention
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/oxguard -c /etc/oxguard run
+Restart=on-failure
+StateDirectory=oxguard
+# needs to run firewall commands and read logs
+User=root
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

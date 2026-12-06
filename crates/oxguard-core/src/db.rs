@@ -1,0 +1,282 @@
+//! Persistence on Turso (the Rust SQLite rewrite): ban history and the event log
+//! behind the dashboard charts.
+
+use crate::error::Result;
+use crate::tracker::Ban;
+use serde::Serialize;
+use std::net::IpAddr;
+use turso::{params, Builder, Connection, Database, Row};
+
+/// One logged event.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Event {
+    /// Epoch seconds.
+    pub ts: i64,
+    /// `failure`, `ban`, `unban`, `start`, `stop`, `reload`.
+    pub kind: String,
+    /// Jail name (may be empty).
+    pub jail: String,
+    /// Address (may be empty).
+    pub ip: String,
+    /// Human text.
+    pub message: String,
+}
+
+/// Bucketed counts for charts.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Point {
+    /// Bucket start.
+    pub t: i64,
+    /// Failures in the bucket.
+    pub failures: i64,
+    /// Bans in the bucket.
+    pub bans: i64,
+}
+
+/// Top offender row.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Top {
+    /// Address.
+    pub ip: String,
+    /// Failures in the window.
+    pub failures: i64,
+    /// Bans in the window.
+    pub bans: i64,
+    /// Last event time.
+    pub last_seen: i64,
+}
+
+/// The database handle.
+pub struct Db {
+    _db: Database,
+    conn: Connection,
+}
+
+fn int(r: &Row, i: usize) -> i64 {
+    r.get_value(i).ok().and_then(|v| v.as_integer().copied()).unwrap_or(0)
+}
+fn opt_int(r: &Row, i: usize) -> Option<i64> {
+    r.get_value(i).ok().and_then(|v| v.as_integer().copied())
+}
+fn text(r: &Row, i: usize) -> String {
+    r.get_value(i).ok().and_then(|v| v.as_text().cloned()).unwrap_or_default()
+}
+
+impl Db {
+    /// Open (creating) a database file, or `:memory:`.
+    pub async fn open(path: &str) -> Result<Db> {
+        let db = Builder::new_local(path).build().await?;
+        let conn = db.connect()?;
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS bans(
+               id INTEGER PRIMARY KEY, jail TEXT NOT NULL, ip TEXT NOT NULL,
+               banned_at INTEGER NOT NULL, expires_at INTEGER, failures INTEGER NOT NULL,
+               matches TEXT NOT NULL, unbanned_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS bans_ip ON bans(ip)",
+            "CREATE TABLE IF NOT EXISTS events(
+               id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL,
+               jail TEXT NOT NULL, ip TEXT NOT NULL, message TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS events_ts ON events(ts)",
+        ] {
+            conn.execute(sql, ()).await?;
+        }
+        Ok(Db { _db: db, conn })
+    }
+
+    /// In-memory database for tests.
+    pub async fn memory() -> Result<Db> {
+        Self::open(":memory:").await
+    }
+
+    /// Append an event.
+    pub async fn log_event(&self, e: &Event) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO events(ts,kind,jail,ip,message) VALUES(?1,?2,?3,?4,?5)",
+                params![e.ts, e.kind.clone(), e.jail.clone(), e.ip.clone(), e.message.clone()],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Persist a new ban.
+    pub async fn add_ban(&self, b: &Ban) -> Result<()> {
+        let exp = match b.expires_at {
+            Some(e) => turso::Value::Integer(e),
+            None => turso::Value::Null,
+        };
+        self.conn
+            .execute(
+                "INSERT INTO bans(jail,ip,banned_at,expires_at,failures,matches) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    b.jail.clone(),
+                    b.ip.to_string(),
+                    b.banned_at,
+                    exp,
+                    i64::from(b.failures),
+                    serde_json::to_string(&b.matches).unwrap_or_default()
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Mark the open ban of `ip` in `jail` as lifted.
+    pub async fn end_ban(&self, jail: &str, ip: IpAddr, now: i64) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE bans SET unbanned_at=?1 WHERE jail=?2 AND ip=?3 AND unbanned_at IS NULL",
+                params![now, jail.to_string(), ip.to_string()],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Bans that are still in force at `now` (for restore after restart).
+    pub async fn active_bans(&self, now: i64) -> Result<Vec<Ban>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT jail,ip,banned_at,expires_at,failures,matches FROM bans
+                 WHERE unbanned_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)",
+                params![now],
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            if let Ok(ip) = text(&r, 1).parse() {
+                out.push(Ban {
+                    jail: text(&r, 0),
+                    ip,
+                    banned_at: int(&r, 2),
+                    expires_at: opt_int(&r, 3),
+                    failures: u32::try_from(int(&r, 4)).unwrap_or(0),
+                    matches: serde_json::from_str(&text(&r, 5)).unwrap_or_default(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// How many bans `ip` has had in `jail` (for ban-time increments).
+    pub async fn ban_count(&self, jail: &str, ip: IpAddr) -> Result<u32> {
+        let mut rows = self
+            .conn
+            .query("SELECT COUNT(*) FROM bans WHERE jail=?1 AND ip=?2", params![jail.to_string(), ip.to_string()])
+            .await?;
+        Ok(match rows.next().await? {
+            Some(r) => u32::try_from(int(&r, 0)).unwrap_or(0),
+            None => 0,
+        })
+    }
+
+    /// Time series of failures and bans over the last `window` seconds.
+    pub async fn timeseries(&self, now: i64, window: i64, step: i64) -> Result<Vec<Point>> {
+        let step = step.max(1);
+        let start = now - window;
+        let first = start - start.rem_euclid(step);
+        let n = (window / step) + 2;
+        let mut pts: Vec<Point> = (0..n).map(|i| Point { t: first + i * step, failures: 0, bans: 0 }).collect();
+        let mut rows = self
+            .conn
+            .query("SELECT ts, kind FROM events WHERE ts>=?1 AND (kind='failure' OR kind='ban')", params![start])
+            .await?;
+        while let Some(r) = rows.next().await? {
+            let ts = int(&r, 0);
+            let idx = ((ts - first) / step) as usize;
+            if let Some(p) = pts.get_mut(idx) {
+                if text(&r, 1) == "failure" {
+                    p.failures += 1;
+                } else {
+                    p.bans += 1;
+                }
+            }
+        }
+        Ok(pts)
+    }
+
+    /// Most active addresses in the window.
+    pub async fn top(&self, now: i64, window: i64, limit: usize) -> Result<Vec<Top>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT ip, SUM(CASE WHEN kind='failure' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN kind='ban' THEN 1 ELSE 0 END), MAX(ts)
+                 FROM events WHERE ts>=?1 AND ip<>'' AND (kind='failure' OR kind='ban')
+                 GROUP BY ip",
+                params![now - window],
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(Top { ip: text(&r, 0), failures: int(&r, 1), bans: int(&r, 2), last_seen: int(&r, 3) });
+        }
+        out.sort_by(|a, b| b.failures.cmp(&a.failures).then(b.last_seen.cmp(&a.last_seen)));
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    /// Recent events, newest first.
+    pub async fn recent_events(&self, limit: usize) -> Result<Vec<Event>> {
+        let mut rows = self
+            .conn
+            .query("SELECT ts,kind,jail,ip,message FROM events ORDER BY ts DESC, id DESC LIMIT ?1", params![limit as i64])
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(Event { ts: int(&r, 0), kind: text(&r, 1), jail: text(&r, 2), ip: text(&r, 3), message: text(&r, 4) });
+        }
+        Ok(out)
+    }
+
+    /// Delete history older than `age` seconds.
+    pub async fn purge(&self, now: i64, age: i64) -> Result<()> {
+        let cutoff = now - age;
+        self.conn.execute("DELETE FROM events WHERE ts<?1", params![cutoff]).await?;
+        self.conn.execute("DELETE FROM bans WHERE unbanned_at IS NOT NULL AND unbanned_at<?1", params![cutoff]).await?;
+        self.conn.execute("DELETE FROM bans WHERE expires_at IS NOT NULL AND expires_at<?1", params![cutoff]).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(ts: i64, kind: &str, ip: &str) -> Event {
+        Event { ts, kind: kind.into(), jail: "sshd".into(), ip: ip.into(), message: String::new() }
+    }
+
+    #[tokio::test]
+    async fn roundtrip_and_stats() {
+        let db = Db::memory().await.unwrap();
+        let b = Ban { jail: "sshd".into(), ip: "192.0.2.1".parse().unwrap(), banned_at: 100, expires_at: Some(700), failures: 3, matches: vec!["m".into()] };
+        db.add_ban(&b).await.unwrap();
+        assert_eq!(db.active_bans(200).await.unwrap(), vec![b.clone()]);
+        assert!(db.active_bans(800).await.unwrap().is_empty());
+        assert_eq!(db.ban_count("sshd", b.ip).await.unwrap(), 1);
+        db.end_ban("sshd", b.ip, 300).await.unwrap();
+        assert!(db.active_bans(200).await.unwrap().is_empty());
+        for t in [100, 130, 190] {
+            db.log_event(&ev(t, "failure", "192.0.2.1")).await.unwrap();
+        }
+        db.log_event(&ev(190, "ban", "192.0.2.1")).await.unwrap();
+        let ts = db.timeseries(200, 120, 60).await.unwrap();
+        assert_eq!(ts.iter().map(|p| p.failures).sum::<i64>(), 3);
+        assert_eq!(ts.iter().map(|p| p.bans).sum::<i64>(), 1);
+        let top = db.top(200, 3600, 5).await.unwrap();
+        assert_eq!(top[0].ip, "192.0.2.1");
+        assert_eq!(top[0].failures, 3);
+        assert_eq!(db.recent_events(2).await.unwrap().len(), 2);
+        db.purge(10_000, 100).await.unwrap();
+        assert!(db.top(10_000, 99_999, 5).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn permanent_ban_roundtrips() {
+        let db = Db::memory().await.unwrap();
+        let b = Ban { jail: "j".into(), ip: "2001:db8::1".parse().unwrap(), banned_at: 1, expires_at: None, failures: 1, matches: vec![] };
+        db.add_ban(&b).await.unwrap();
+        assert_eq!(db.active_bans(i64::MAX / 4).await.unwrap(), vec![b]);
+    }
+}

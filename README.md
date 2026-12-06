@@ -1,0 +1,93 @@
+<p align="center"><img src="mediakit/social/readme-banner-1600x400.png" alt="oxguard" width="100%"></p>
+
+# oxguard
+
+**Block the brute force. See it happen.**
+
+oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-in management dashboard.
+It reads fail2ban's own `jail.conf`, `filter.d/` and `action.d/` files, watches logs, bans offenders with
+the same firewall actions, and serves a dashboard for metrics and configuration from the same binary.
+
+> Status: first milestone. See [docs/MIGRATION.md](docs/MIGRATION.md) for what is ported and what is not.
+
+## Quick start
+
+```sh
+cargo build --release
+# check that your jails, filters and actions load
+./target/release/oxguard -c /etc/fail2ban check
+# try a filter on a log file (like fail2ban-regex)
+./target/release/oxguard -c /etc/fail2ban regex sshd /var/log/auth.log
+# run; --dry-run prints ban commands instead of executing them
+sudo ./target/release/oxguard -c /etc/fail2ban run --dry-run
+```
+
+The dashboard listens on `http://127.0.0.1:8710`. The API token is created on first start in
+`--token-file` (default `/var/lib/oxguard/token`, mode 0600); enter it under **Settings**.
+Set `OXGUARD_TOKEN` (16+ characters) to supply your own. Without the token the API returns 401.
+
+![Dashboard overview](design-system/screenshots/live-overview.png)
+
+## Dashboard and API
+
+Views: Overview (tiles, failures and bans chart, top offenders, live events), Jails, Bans, Filter tester,
+Configuration (edit jails, validate, reload) and Settings. The UI is plain HTML, CSS and ES modules built on the
+[design system](design-system/DESIGN-SYSTEM.md); it needs no build step and no network.
+
+All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
+
+| Route | Purpose |
+|---|---|
+| `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
+| `GET /events` | live event stream (SSE) |
+| `POST /jails/{name}/ban`, `/unban`, `/start`, `/stop` | control |
+| `GET /config`, `PUT /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
+| `GET /filters/{name}`, `POST /filters/test` | filter inspection and regex tester |
+| `GET /metrics` (outside `/api/v1`) | Prometheus text format |
+
+## What it does
+
+| Area | State |
+|---|---|
+| INI config with `%(x)s`, `[INCLUDES]`, `.local`, `.d/`, `known/`, `<tags>` | ported |
+| Filters: `<HOST>`, `<F-*>`, prefregex, ignoreregex, datepattern, alt groups | ported (single-line) |
+| Date detection: default templates, EPOCH, TAI64N, `{DATE}`, `{^LN-BEG}` | ported |
+| Fail/ban manager, ignoreip (CIDR), ban-time increment, permanent bans | ported |
+| Actions from `action.d` (iptables, nftables, ...) | ported, run with `sh -c` |
+| Backends: polling files (rotation aware), systemd via `journalctl -f` | ported |
+| Persistence and history | [Turso](https://github.com/tursodatabase/turso) (embedded, SQLite compatible) |
+| Dashboard, JSON API, SSE live feed, `/metrics` (Prometheus) | new |
+| Multi-line filters (`maxlines` > 1, `mlfid`), pyinotify, gamin, `fail2ban-client` socket | not yet |
+
+Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
+(`crates/oxguard-core/tests/samples.rs`). Currently 82% of the annotated lines agree; most of the rest are multi-line cases.
+
+## Layout
+
+- `crates/oxguard-core` engine library (config, filters, dates, tracker, actions, DB)
+- `crates/oxguard` daemon, CLI, HTTP API and embedded dashboard
+- `design-system/` tokens, components and documentation ([DESIGN-SYSTEM.md](design-system/DESIGN-SYSTEM.md))
+- `dashboard/ui/` the dashboard (no build step, embedded into the binary)
+- `config/` fail2ban's stock configuration, shipped as defaults (GPL-2.0-or-later)
+- `mediakit/` brand assets and launch copy
+
+## Development
+
+```sh
+cargo test --release                       # unit tests and the sample-log parity test
+cargo clippy --release --all-targets
+cargo run --release -- -c config check     # load the stock configuration
+```
+
+`OXGUARD_MIN_PARITY=<percent>` raises the required sample-log agreement in `tests/samples.rs` (default 80).
+
+## Security notes
+
+- The API binds to `127.0.0.1` by default. Put TLS in front of it before exposing it.
+- Every API call needs the bearer token. Log lines shown in the UI come from attackers and are rendered as text only.
+- Action commands receive only validated IP addresses; free text such as matched log lines is shell-quoted.
+- Config writes go to `jail.d/<name>.local` and `fail2ban.d/oxguard.local`, validated before writing.
+
+## License
+
+GPL-2.0-or-later, like fail2ban, whose configuration files and test logs are included.

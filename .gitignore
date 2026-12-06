@@ -1,0 +1,30 @@
+# build output
+/target/
+
+# local state and secrets
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+/token
+*.token
+
+# local config overrides written by the dashboard or by hand
+/config/*.local
+/config/*.d/
+/config/filter.d/*.local
+/config/action.d/*.local
+
+# tooling
+.playwright-mcp/
+migration_telemetry.json
+*.profraw
+*.profdata
+pgo-data/
+
+# editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

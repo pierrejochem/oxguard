@@ -1,0 +1,215 @@
+/* oxguard design tokens. Primitives -> semantic -> component.
+   Dark is the default. Light: [data-theme="light"], or the OS preference when no explicit choice is set. */
+
+:root {
+  /* ---------- Primitives ---------- */
+  --ox-ink-900: #0e1726;   /* brand Ink */
+  --ox-ink-800: #162238;   /* brand Ink 2 */
+  --ox-ink-700: #1c2b45;
+  --ox-ink-600: #2a3b57;
+  --ox-steel-500: #6b7f9c;
+  --ox-steel-400: #8fa3bf; /* brand Steel */
+  --ox-paper-100: #f4f6fa; /* brand Paper */
+  --ox-paper-200: #e6ebf3;
+  --ox-white: #ffffff;
+  --ox-ember-500: #ff5a3c; /* brand Ember */
+  --ox-ember-300: #ff8a73;
+  --ox-ember-700: #b8301a;
+  --ox-mint-500: #3ddc97;  /* brand Mint */
+  --ox-mint-700: #0b6b42;
+  --ox-amber-500: #ffb547; /* brand Amber */
+  --ox-amber-700: #7a4d00;
+  --ox-blue-300: #7fa6e0;
+  --ox-blue-700: #2a5da8;
+
+  /* ---------- Spacing (4px scale) ---------- */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---------- Radius ---------- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* ---------- Type ---------- */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;    /* 12 */
+  --text-sm: 0.8125rem;  /* 13 */
+  --text-md: 0.9375rem;  /* 15 */
+  --text-lg: 1.125rem;   /* 18 */
+  --text-xl: 1.5rem;     /* 24 */
+  --text-2xl: 2rem;      /* 32 */
+  --text-stat: 2.25rem;  /* 36 */
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+  --tracking-tight: -0.02em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* ---------- Motion ---------- */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* ---------- Layout ---------- */
+  --sidebar-w: 232px;
+  --content-max: 1360px;
+  --z-sticky: 10;
+  --z-nav: 40;
+  --z-modal: 100;
+  --z-toast: 120;
+  --z-tooltip: 130;
+}
+
+/* ---------- Semantic: dark (default) ---------- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--ox-ink-900);
+  --surface: var(--ox-ink-800);
+  --surface-2: var(--ox-ink-700);
+  --surface-inset: #0b1220;
+  --border: var(--ox-ink-600);
+  --border-strong: var(--ox-steel-500); /* 3:1 for control boundaries */
+  --text: var(--ox-paper-100);
+  --text-2: var(--ox-steel-400);
+  --text-on-solid: var(--ox-ink-900);
+  --overlay: rgb(5 9 17 / 0.7);
+
+  --accent: var(--ox-ember-500);        /* fill / graphic only */
+  --accent-text: var(--ox-ember-300);   /* text-safe ember */
+  --accent-soft: rgb(255 90 60 / 0.14);
+  --ok: var(--ox-mint-500);
+  --ok-text: var(--ox-mint-500);
+  --ok-soft: rgb(61 220 151 / 0.14);
+  --warn: var(--ox-amber-500);
+  --warn-text: var(--ox-amber-500);
+  --warn-soft: rgb(255 181 71 / 0.14);
+  --danger: var(--ox-ember-500);
+  --danger-text: var(--ox-ember-300);
+  --danger-soft: rgb(255 90 60 / 0.14);
+  --info: var(--ox-blue-300);
+  --info-text: var(--ox-blue-300);
+  --info-soft: rgb(127 166 224 / 0.14);
+
+  --focus-ring: #9ec1ff;
+  --shadow-1: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-3: 0 20px 60px rgb(0 0 0 / 0.6);
+
+  /* data-viz */
+  --viz-1: #7fa6e0; /* failures */
+  --viz-2: #ffb547; /* bans */
+  --viz-3: #3ddc97;
+  --viz-4: #b9a2ff;
+  --viz-5: #5fd0e0;
+  --viz-6: #e8a0c8;
+  --viz-grid: rgb(143 163 191 / 0.18);
+  --viz-axis: var(--ox-steel-400);
+  --viz-highlight: var(--ox-ember-500);
+}
+
+/* ---------- Semantic: light ---------- */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--ox-paper-100);
+  --surface: var(--ox-white);
+  --surface-2: var(--ox-paper-200);
+  --surface-inset: #edf1f7;
+  --border: #d3dbe8;
+  --border-strong: var(--ox-steel-500);
+  --text: var(--ox-ink-900);
+  --text-2: #46586f;
+  --text-on-solid: var(--ox-paper-100);
+  --overlay: rgb(14 23 38 / 0.5);
+
+  --accent: var(--ox-ember-500);
+  --accent-text: var(--ox-ember-700);
+  --accent-soft: rgb(255 90 60 / 0.12);
+  --ok: #1f9d68;
+  --ok-text: var(--ox-mint-700);
+  --ok-soft: rgb(31 157 104 / 0.12);
+  --warn: #d98a00;
+  --warn-text: var(--ox-amber-700);
+  --warn-soft: rgb(217 138 0 / 0.14);
+  --danger: var(--ox-ember-500);
+  --danger-text: var(--ox-ember-700);
+  --danger-soft: rgb(255 90 60 / 0.12);
+  --info: var(--ox-blue-700);
+  --info-text: var(--ox-blue-700);
+  --info-soft: rgb(42 93 168 / 0.1);
+
+  --focus-ring: #1f4f9a;
+  --shadow-1: 0 1px 2px rgb(14 23 38 / 0.08);
+  --shadow-2: 0 8px 24px rgb(14 23 38 / 0.14);
+  --shadow-3: 0 20px 60px rgb(14 23 38 / 0.25);
+
+  --viz-1: #2a5da8;
+  --viz-2: #a35f00;
+  --viz-3: #0b6b42;
+  --viz-4: #6a4bc4;
+  --viz-5: #0b7285;
+  --viz-6: #b03a7c;
+  --viz-grid: rgb(70 88 111 / 0.2);
+  --viz-axis: #46586f;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --bg: var(--ox-paper-100);
+    --surface: var(--ox-white);
+    --surface-2: var(--ox-paper-200);
+    --surface-inset: #edf1f7;
+    --border: #d3dbe8;
+    --border-strong: var(--ox-steel-500);
+    --text: var(--ox-ink-900);
+    --text-2: #46586f;
+    --text-on-solid: var(--ox-paper-100);
+    --overlay: rgb(14 23 38 / 0.5);
+    --accent-text: var(--ox-ember-700);
+    --accent-soft: rgb(255 90 60 / 0.12);
+    --ok: #1f9d68;
+    --ok-text: var(--ox-mint-700);
+    --ok-soft: rgb(31 157 104 / 0.12);
+    --warn: #d98a00;
+    --warn-text: var(--ox-amber-700);
+    --warn-soft: rgb(217 138 0 / 0.14);
+    --danger-text: var(--ox-ember-700);
+    --danger-soft: rgb(255 90 60 / 0.12);
+    --info: var(--ox-blue-700);
+    --info-text: var(--ox-blue-700);
+    --info-soft: rgb(42 93 168 / 0.1);
+    --focus-ring: #1f4f9a;
+    --shadow-1: 0 1px 2px rgb(14 23 38 / 0.08);
+    --shadow-2: 0 8px 24px rgb(14 23 38 / 0.14);
+    --shadow-3: 0 20px 60px rgb(14 23 38 / 0.25);
+    --viz-1: #2a5da8;
+    --viz-2: #a35f00;
+    --viz-3: #0b6b42;
+    --viz-4: #6a4bc4;
+    --viz-5: #0b7285;
+    --viz-6: #b03a7c;
+    --viz-grid: rgb(70 88 111 / 0.2);
+    --viz-axis: #46586f;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
+}

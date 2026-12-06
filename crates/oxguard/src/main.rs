@@ -1,0 +1,193 @@
+//! oxguard: fail2ban rewritten in Rust, with a management dashboard.
+#![forbid(unsafe_code)]
+
+mod engine;
+mod tail;
+mod web;
+
+use clap::{Parser, Subcommand};
+use oxguard_core::action::ShellRunner;
+use oxguard_core::filter::{Filter, FilterDef, Outcome, UseDns};
+use oxguard_core::ini::{ConfigDir, Options};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Parser)]
+#[command(name = "oxguard", version, about = "Block the brute force. See it happen.")]
+struct Cli {
+    /// Configuration directory (default: /etc/oxguard, else /etc/fail2ban).
+    #[arg(short, long, global = true)]
+    config: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the daemon and the dashboard.
+    Run {
+        /// Dashboard listen address.
+        #[arg(long, default_value = "127.0.0.1:8710")]
+        listen: String,
+        /// Database file (default: dbfile from fail2ban.conf).
+        #[arg(long)]
+        db: Option<String>,
+        /// File holding the API token; created with mode 0600 when missing.
+        #[arg(long, default_value = "/var/lib/oxguard/token")]
+        token_file: PathBuf,
+        /// Log the ban/unban commands instead of running them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Load every jail, filter and action and report problems.
+    Check,
+    /// Run a filter over a log file, like fail2ban-regex.
+    Regex {
+        /// Filter name, e.g. `sshd` or `sshd[mode=aggressive]`.
+        filter: String,
+        /// Log file to read.
+        logfile: PathBuf,
+    },
+}
+
+fn config_dir(arg: &Option<String>) -> String {
+    arg.clone().unwrap_or_else(|| {
+        if std::path::Path::new("/etc/oxguard").is_dir() { "/etc/oxguard".into() } else { "/etc/fail2ban".into() }
+    })
+}
+
+/// Read or create the API token (32 random bytes, hex).
+fn load_token(path: &PathBuf) -> std::io::Result<String> {
+    if let Ok(t) = std::fs::read_to_string(path) {
+        let t = t.trim().to_string();
+        if t.len() >= 32 {
+            return Ok(t);
+        }
+    }
+    let mut raw = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut raw)?;
+    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    f.write_all(token.as_bytes())?;
+    Ok(token)
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let dir = config_dir(&cli.config);
+    let code = match cli.cmd {
+        Cmd::Check => check(&dir),
+        Cmd::Regex { filter, logfile } => regex(&dir, &filter, &logfile),
+        Cmd::Run { listen, db, token_file, dry_run } => run(&dir, &listen, db, &token_file, dry_run).await,
+    };
+    std::process::exit(code);
+}
+
+fn check(dir: &str) -> i32 {
+    let cfg = ConfigDir::new(dir);
+    let jails = match oxguard_core::jail::load_jails(&cfg) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let mut bad = 0;
+    for jc in jails.into_iter().filter(|j| j.enabled) {
+        let name = jc.name.clone();
+        match engine::build_jail(&cfg, jc) {
+            Ok(_) => println!("ok    {name}"),
+            Err(e) => {
+                bad += 1;
+                println!("FAIL  {name}: {e}");
+            }
+        }
+    }
+    i32::from(bad > 0)
+}
+
+fn regex(dir: &str, filter: &str, logfile: &PathBuf) -> i32 {
+    let cfg = ConfigDir::new(dir);
+    let mut f = match FilterDef::load(&cfg, filter, &Options::new()).and_then(|d| Filter::compile(d, UseDns::Raw)) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let text = match std::fs::read(logfile) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) => {
+            eprintln!("{}: {e}", logfile.display());
+            return 1;
+        }
+    };
+    let now = engine::now();
+    let (mut lines, mut matched, mut ignored) = (0, 0, 0);
+    let mut hosts = std::collections::BTreeMap::<String, u32>::new();
+    for l in text.lines() {
+        lines += 1;
+        match f.process_line(l, now) {
+            Outcome::Failure(x) => {
+                matched += 1;
+                *hosts.entry(x.id).or_default() += 1;
+            }
+            Outcome::Ignored => ignored += 1,
+            Outcome::NoMatch => {}
+        }
+    }
+    println!("Lines: {lines} lines, {ignored} ignored, {matched} matched, {} missed", lines - matched - ignored);
+    let mut top: Vec<_> = hosts.into_iter().collect();
+    top.sort_by_key(|t| std::cmp::Reverse(t.1));
+    for (h, n) in top.into_iter().take(20) {
+        println!("  {h}\t{n}");
+    }
+    0
+}
+
+async fn run(dir: &str, listen: &str, db: Option<String>, token_file: &PathBuf, dry_run: bool) -> i32 {
+    let token = match std::env::var("OXGUARD_TOKEN").ok().filter(|t| t.len() >= 16) {
+        Some(t) => t,
+        None => match load_token(token_file) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cannot read or create token file {}: {e}", token_file.display());
+                return 1;
+            }
+        },
+    };
+    let runner: Arc<dyn oxguard_core::action::Runner> =
+        if dry_run { Arc::new(engine::DryRunner) } else { Arc::new(ShellRunner) };
+    let engine = match engine::Engine::new(dir, db.as_deref(), runner).await {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("startup failed: {e}");
+            return 1;
+        }
+    };
+    engine.start_enabled().await;
+    let app = web::App { engine: engine.clone(), token: Arc::new(token) };
+    let listener = match tokio::net::TcpListener::bind(listen).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("cannot listen on {listen}: {e}");
+            return 1;
+        }
+    };
+    eprintln!("oxguard {} listening on http://{listen} (API token in {})", env!("CARGO_PKG_VERSION"), token_file.display());
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    if let Err(e) = axum::serve(listener, web::router(app)).with_graceful_shutdown(shutdown).await {
+        eprintln!("server error: {e}");
+    }
+    engine.shutdown().await;
+    0
+}
