@@ -206,6 +206,8 @@ fn run_segment(
 
 #[test]
 fn replay_fail2ban_samples() {
+    // fail2ban expects its sample times in this zone; fixed so the result does not depend on the host
+    std::env::set_var("TZ", "Europe/Zurich");
     let cfg = ConfigDir::new(root().join("config"));
     let logs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/logs");
     let mut st = Stats {
