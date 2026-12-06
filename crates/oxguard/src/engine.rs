@@ -41,6 +41,7 @@ pub struct JailRt {
     running: AtomicBool,
     stop: Mutex<Option<watch::Sender<bool>>>,
     lines: AtomicU64,
+    ignore_cache: Mutex<std::collections::HashMap<IpAddr, (i64, bool)>>,
 }
 
 /// Process-wide counters for `/metrics`.
@@ -106,7 +107,7 @@ pub fn build_jail(cfg: &ConfigDir, jc: JailConfig) -> Result<JailRt> {
         }
         actions.push(Action::load(cfg, spec, &tags)?);
     }
-    Ok(JailRt { cfg: jc, built: true, state: Mutex::new(JailState { filter, tracker }), actions, running: AtomicBool::new(false), stop: Mutex::new(None), lines: AtomicU64::new(0) })
+    Ok(JailRt { cfg: jc, built: true, state: Mutex::new(JailState { filter, tracker }), actions, running: AtomicBool::new(false), stop: Mutex::new(None), lines: AtomicU64::new(0), ignore_cache: Mutex::default() })
 }
 
 /// A jail whose filter and actions are compiled on first start (keeps startup fast).
@@ -121,6 +122,7 @@ fn stub_jail(jc: JailConfig) -> JailRt {
         running: AtomicBool::new(false),
         stop: Mutex::new(None),
         lines: AtomicU64::new(0),
+        ignore_cache: Mutex::default(),
     }
 }
 
@@ -337,17 +339,18 @@ impl Engine {
         j.lines.fetch_add(1, Ordering::Relaxed);
         self.0.metrics.lines.fetch_add(1, Ordering::Relaxed);
         let t = now();
-        let (failure, ban) = {
-            let mut st = lock(&j.state);
-            match st.filter.process_line(line, t) {
-                Outcome::Failure(f) if !f.nofail && f.ip.is_some() => {
-                    let ign = f.ip.is_some_and(|ip| st.tracker.is_ignored(ip));
-                    let ban = if ign { None } else { st.tracker.add_failure(&f, t) };
-                    (if ign { None } else { Some(f) }, ban)
+        let outcome = lock(&j.state).filter.process_line(line, t);
+        let mut failure = None;
+        let mut ban = None;
+        if let Outcome::Failure(f) = outcome {
+            if let Some(ip) = f.ip.filter(|_| !f.nofail) {
+                let ignored = lock(&j.state).tracker.is_ignored(ip) || self.ignored_by_command(j, ip, t).await;
+                if !ignored {
+                    ban = lock(&j.state).tracker.add_failure(&f, t);
+                    failure = Some(f);
                 }
-                _ => (None, None),
             }
-        };
+        }
         if let Some(f) = failure {
             self.0.metrics.failures.fetch_add(1, Ordering::Relaxed);
             let ip = f.ip.map(|i| i.to_string()).unwrap_or_default();
@@ -356,6 +359,30 @@ impl Engine {
         if let Some(b) = ban {
             self.apply_ban(j, b).await;
         }
+    }
+
+    /// Run the jail's `ignorecommand` (`<ip>` is substituted); exit status 0 means ignore. Cached for 60 s.
+    async fn ignored_by_command(&self, j: &Arc<JailRt>, ip: IpAddr, t: i64) -> bool {
+        let Some(cmd) = j.cfg.options.get("ignorecommand").map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        if let Some((at, v)) = lock(&j.ignore_cache).get(&ip).copied() {
+            if t - at < 60 {
+                return v;
+            }
+        }
+        let mut tags = Options::new();
+        tags.insert("ip".into(), ip.to_string());
+        let Ok(rendered) = oxguard_core::ini::substitute_tags(&cmd, &tags) else { return false };
+        let runner = self.0.runner.clone();
+        let res = tokio::task::spawn_blocking(move || runner.run(&rendered)).await;
+        let ignored = matches!(res, Ok(Ok(())));
+        let mut cache = lock(&j.ignore_cache);
+        if cache.len() > 10_000 {
+            cache.clear();
+        }
+        cache.insert(ip, (t, ignored));
+        ignored
     }
 
     async fn apply_ban(&self, j: &Arc<JailRt>, b: Ban) {

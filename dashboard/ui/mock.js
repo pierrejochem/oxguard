@@ -213,6 +213,20 @@ function validate(jail, o) {
 
 const dur = (s) => { const m = /^(\d+(?:\.\d+)?)\s*([a-z]*)$/i.exec(String(s).trim()); if (!m) return null; const u = { '': 1, s: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800 }[m[2].toLowerCase()]; return u ? Math.round(+m[1] * u) : null; };
 
+const STOCK = new Set(Object.keys(jails));
+const KNOWN_OPTS = ['enabled', 'filter', 'backend', 'logpath', 'maxretry', 'findtime', 'bantime', 'ignoreip', 'action'];
+function applyOptions(j, o) {
+  j.enabled = o.enabled !== 'false'; if (!j.enabled) j.running = false;
+  j.filter = o.filter || j.filter; j.backend = o.backend || j.backend;
+  if (o.logpath !== undefined) j.logpaths = o.logpath.split(/\n/).map((x) => x.trim()).filter(Boolean);
+  if (o.maxretry) j.maxretry = +o.maxretry;
+  if (o.findtime) j.findtime = dur(o.findtime) ?? j.findtime;
+  if (o.bantime) j.bantime = dur(o.bantime) ?? j.bantime;
+  if (o.ignoreip !== undefined) j.ignoreip = o.ignoreip.split(/\s+/).filter(Boolean);
+  if (o.action !== undefined) j.actions = o.action.split(/\n/).map((x) => x.trim()).filter(Boolean);
+  j.extra = {}; for (const [k, val] of Object.entries(o)) if (!KNOWN_OPTS.includes(k)) j.extra[k] = val;
+}
+
 // ---------- router ----------
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (json) => ({ status: 200, json });
@@ -271,17 +285,27 @@ export async function handle(method, path, body) {
     if (!j) return err(404, 'No such jail.');
     const v = validate(name, o);
     if (!v.ok) return err(422, v.errors.join(' '));
-    const known = ['enabled', 'filter', 'backend', 'logpath', 'maxretry', 'findtime', 'bantime', 'ignoreip', 'action'];
-    j.enabled = o.enabled !== 'false'; if (!j.enabled) j.running = false;
-    j.filter = o.filter || j.filter; j.backend = o.backend || j.backend;
-    if (o.logpath !== undefined) j.logpaths = o.logpath.split(/\n/).map((x) => x.trim()).filter(Boolean);
-    if (o.maxretry) j.maxretry = +o.maxretry;
-    if (o.findtime) j.findtime = dur(o.findtime) ?? j.findtime;
-    if (o.bantime) j.bantime = dur(o.bantime) ?? j.bantime;
-    if (o.ignoreip !== undefined) j.ignoreip = o.ignoreip.split(/\s+/).filter(Boolean);
-    if (o.action !== undefined) j.actions = o.action.split(/\n/).map((x) => x.trim()).filter(Boolean);
-    j.extra = {}; for (const [k, val] of Object.entries(o)) if (!known.includes(k)) j.extra[k] = val;
+    applyOptions(j, o);
     return ok({ ok: true, path: `/etc/oxguard/jail.d/${name}.local` });
+  }
+  if (method === 'POST' && p === '/config/jails') {
+    const name = String(body?.name ?? ''), o = body?.options || {};
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) return err(422, 'Jail name must be 1 to 64 letters, digits, underscore, dot or hyphen.');
+    if (jails[name]) return err(409, `Jail "${name}" already exists.`);
+    const v = validate(name, o);
+    if (!v.ok) return err(422, v.errors.join(' '));
+    jails[name] = mkJail(name, { enabled: false, running: false });
+    applyOptions(jails[name], o);
+    if (jails[name].enabled) jails[name].running = true;
+    recount();
+    return ok({ ok: true, path: `/etc/oxguard/jail.d/${name}.local` });
+  }
+  if ((m = /^\/config\/jails\/([^/]+)$/.exec(p)) && method === 'DELETE') {
+    const name = decodeURIComponent(m[1]), j = jails[name];
+    if (!j) return err(404, 'No such jail.');
+    if (STOCK.has(name)) { j.enabled = false; j.running = false; return ok({ ok: true, note: 'disabled' }); }
+    delete jails[name]; bans = bans.filter((b) => b.jail !== name); recount();
+    return ok({ ok: true, note: 'removed override' });
   }
   if (method === 'PUT' && p === '/config/global') { Object.assign(globalCfg, body?.options || {}); return ok({ ok: true, path: '/etc/oxguard/oxguard.local' }); }
   if (method === 'POST' && p === '/config/validate') return ok(validate(body?.jail, body?.options || {}));

@@ -117,10 +117,30 @@ impl Ini {
             raw.extend(s.clone());
         }
         // `section/option` names expose other sections' values to interpolation and tags
-        for (sec, opts) in self.sections.iter().filter(|_| cross) {
-            if sec != section {
-                for (k, v) in opts {
-                    raw.entry(format!("{sec}/{k}")).or_insert_with(|| v.clone());
+        if cross {
+            // unresolved `sec/key` values, so references between sections resolve in any scope
+            let mut all: Options = Options::new();
+            for (sec, opts) in &self.sections {
+                let mut scope = self.defaults.clone();
+                scope.extend(opts.clone());
+                for (k, v) in scope {
+                    all.insert(format!("{sec}/{k}"), v);
+                }
+            }
+            for (sec, opts) in &self.sections {
+                if sec == section {
+                    continue;
+                }
+                // values of another section interpolate in that section's own scope;
+                // a section inherits `[DEFAULT]`, so `sec/key` falls back to the default value
+                let mut scope = self.defaults.clone();
+                scope.extend(opts.clone());
+                scope.extend(extra.clone());
+                let own = scope.clone();
+                scope.extend(all.iter().map(|(k, v)| (k.clone(), v.clone())));
+                for (k, v) in &own {
+                    let val = interpolate(v, &scope, 0).unwrap_or_else(|_| v.clone());
+                    raw.entry(format!("{sec}/{k}")).or_insert(val);
                 }
             }
         }

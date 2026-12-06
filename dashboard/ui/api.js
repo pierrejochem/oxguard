@@ -69,6 +69,8 @@ export const api = {
   timeseries: (window = 3600) => request('GET', '/timeseries' + qs({ window })),
   config: () => request('GET', '/config'),
   putJailConfig: (n, options) => request('PUT', '/config/jails/' + enc(n), { options }),
+  createJail: (name, options) => request('POST', '/config/jails', { name, options }),
+  deleteJail: (n) => request('DELETE', '/config/jails/' + enc(n)),
   putGlobalConfig: (options) => request('PUT', '/config/global', { options }), // proposed extension
   validate: (jail, options) => request('POST', '/config/validate', { jail, options }),
   reload: () => request('POST', '/reload'),

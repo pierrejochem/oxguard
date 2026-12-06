@@ -1,6 +1,6 @@
 // views.js: Overview, Jails, Jail detail, Bans.
 import { api, subscribeEvents, setMock, isMock } from './api.js';
-import { h, mount, clear, badge, ipCell, empty, skeletonCard, field, card, stat, toast, openDialog, confirmDialog, areaChart, fmtNum, fmtDuration, fmtAgo, fmtIn, fmtClock, fmtDateTime, timeEl, debounce, icon } from './ui.js';
+import { h, mount, clear, badge, ipCell, empty, skeletonCard, field, card, stat, toast, openDialog, confirmDialog, areaChart, fmtNum, fmtDuration, fmtAgo, fmtIn, fmtClock, fmtDateTime, timeEl, debounce, icon, sortRows, sortHead, nextSort, keepSortFocus } from './ui.js';
 
 export const prefs = {
   get refresh() { const v = Number(localStorage.getItem('oxguard.refresh')); return Number.isFinite(v) && localStorage.getItem('oxguard.refresh') !== null ? v : 10; },
@@ -28,9 +28,26 @@ export function errorCard(err, retry) {
 function pageHead(title, ...right) { return h('div', { class: 'page-head' }, h('h1', { id: 'page-title', tabindex: '-1' }, title), right.length ? h('div', { class: 'btn-group' }, right) : null); }
 export { pageHead };
 
+/** Offer to reload after a config change. A dialog, not a toast: the change only applies after a reload. */
+export async function offerReload(message) {
+  if (!(await confirmDialog({ title: 'Reload configuration?', message, confirmLabel: 'Reload now', cancelLabel: 'Later' }))) return false;
+  try { await api.reload(); toast('Configuration reloaded.'); return true; } catch (e) { toast(e.message, 'error'); return false; }
+}
+/** Confirm and delete a jail. Resolves to the API result ({ok, note}) or null when cancelled or failed. */
+export async function deleteJailFlow(name) {
+  if (!(await confirmDialog({ title: `Delete ${name}?`, danger: true, confirmLabel: 'Delete jail',
+    message: `The override file for ${name} is removed. A jail defined in the stock jail.conf cannot be removed, so it is disabled instead. The change applies after a reload.` }))) return null;
+  let r;
+  try { r = await api.deleteJail(name); } catch (e) { toast(e.message, 'error', 8000); return null; }
+  toast(r.note === 'disabled' ? `${name} is defined in the stock jail.conf, so it was disabled instead of removed.` : `Removed the override for ${name}.`);
+  await offerReload(r.note === 'disabled' ? `${name} stays disabled until the daemon reloads.` : `${name} stays active until the daemon reloads.`);
+  return r;
+}
+
 const KIND_BADGE = { failure: ['warn', 'failure'], ban: ['danger', 'ban'], unban: ['ok', 'unban'], start: ['info', 'start'], stop: ['neutral', 'stop'], reload: ['info', 'reload'] };
 
 // ================= Overview =================
+let topSort = { key: 'failures', dir: 'desc' };
 export function overview(root) {
   const win = { v: Number(sessionStorage.getItem('oxguard.win')) || 3600 };
   const tiles = h('div', { class: 'stat-grid' }, [0, 1, 2, 3, 4].map(() => skeletonCard(2)));
@@ -68,12 +85,18 @@ export function overview(root) {
       await loadChart();
     } catch (e) { if (e.status !== 401) mount(errBox, errorCard(e, loadAll)); }
   }
+  const topCols = [{ key: 'ip', label: 'IP', type: 'ip' }, { key: 'failures', label: 'Failures', type: 'num', num: true }, { key: 'bans', label: 'Bans', type: 'num', num: true }, { key: 'last_seen', label: 'Last seen', type: 'time', first: 'desc' }];
+  let topRows = [];
   function renderTop(rows) {
-    if (!rows.length) return mount(topBox, empty('inbox', 'No offenders', 'No failed attempts in the last hour. The gate is quiet.'));
-    mount(topBox, h('div', { class: 'table-wrap' }, h('table', { class: 'table table-compact' },
-      h('caption', { class: 'sr-only' }, 'Top offending IP addresses in the last hour'),
-      h('thead', null, h('tr', null, ['IP', 'Failures', 'Bans', 'Last seen'].map((t, i) => h('th', { scope: 'col', class: i && i < 3 ? 'num' : null }, t)))),
-      h('tbody', null, rows.map((r) => h('tr', null, h('td', null, ipCell(r.ip)), h('td', { class: 'num' }, fmtNum(r.failures)), h('td', { class: 'num' }, fmtNum(r.bans)), h('td', null, timeEl(r.last_seen))))))));
+    if (rows) topRows = rows;
+    if (!topRows.length) return mount(topBox, empty('inbox', 'No offenders', 'No failed attempts in the last hour. The gate is quiet.'));
+    keepSortFocus(topBox, () => {
+      const st = topSort, sorted = sortRows(topRows, topCols.find((c) => c.key === st.key), st.dir);
+      mount(topBox, h('div', { class: 'table-wrap' }, h('table', { class: 'table table-compact' },
+        h('caption', { class: 'sr-only' }, 'Top offending IP addresses in the last hour'),
+        h('thead', null, sortHead(topCols, st, (k) => { topSort = nextSort(topSort, topCols, k); renderTop(); })),
+        h('tbody', null, sorted.map((r) => h('tr', null, h('td', null, ipCell(r.ip)), h('td', { class: 'num' }, fmtNum(r.failures)), h('td', { class: 'num' }, fmtNum(r.bans)), h('td', null, timeEl(r.last_seen))))))));
+    });
   }
   function addEvent(ev) {
     document.getElementById('feed-empty')?.remove();
@@ -92,24 +115,36 @@ export function jailStatus(j) {
   if (!j.enabled) return badge('neutral', 'disabled');
   return j.running ? badge('ok', 'running') : badge('warn', 'stopped');
 }
+let jailSort = { key: null, dir: 'asc' };
+const jailRank = (j) => (!j.enabled ? 2 : j.running ? 0 : 1);
+const jailCols = [
+  { key: 'name', label: 'Jail', type: 'text' }, { key: 'status', label: 'Status', type: 'num', get: jailRank }, { key: 'filter', label: 'Filter', type: 'text' },
+  { key: 'currently_failed', label: 'Failed now', type: 'num', num: true }, { key: 'currently_banned', label: 'Banned now', type: 'num', num: true },
+  { key: 'total_failed', label: 'Failed total', type: 'num', num: true }, { key: 'total_banned', label: 'Banned total', type: 'num', num: true },
+  { key: 'policy', label: 'Ban / find / retry', sortable: false }, { key: 'open', label: '', sortable: false },
+];
 export function jails(root) {
   const body = h('div', null, skeletonCard(5));
   mount(root, pageHead('Jails', h('a', { class: 'btn', href: '#/config' }, 'Edit configuration')), body);
-  async function load() {
-    try {
-      const list = await api.jails();
-      if (!list.length) return mount(body, empty('jails', 'No jails configured', 'Add a jail in the configuration and reload.', h('a', { class: 'btn btn-primary', href: '#/config' }, 'Open configuration')));
-      mount(body, h('section', { class: 'card card-flush', 'aria-label': 'Jails' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+  let list = [];
+  function draw() {
+    if (!list.length) return mount(body, empty('jails', 'No jails configured', 'Add a jail in the configuration and reload.', h('a', { class: 'btn btn-primary', href: '#/config' }, 'Open configuration')));
+    keepSortFocus(body, () => {
+      const rows = sortRows(list, jailCols.find((c) => c.key === jailSort.key), jailSort.dir);
+      mount(body, h('section', { class: 'card card-flush', 'aria-label': 'Jails' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table table-compact' },
         h('caption', { class: 'sr-only' }, 'Jails and their counters'),
-        h('thead', null, h('tr', null, [['Jail'], ['Status'], ['Filter'], ['Failed now', 1], ['Banned now', 1], ['Failed total', 1], ['Banned total', 1], ['Ban / find / retry'], ['']].map(([t, n]) => h('th', { scope: 'col', class: n ? 'num' : null }, t)))),
-        h('tbody', null, list.map((j) => h('tr', null,
+        h('thead', null, sortHead(jailCols, jailSort, (k) => { jailSort = nextSort(jailSort, jailCols, k); draw(); })),
+        h('tbody', null, rows.map((j) => h('tr', null,
           h('td', null, h('a', { class: 'ip', href: '#/jails/' + encodeURIComponent(j.name) }, j.name)),
           h('td', null, jailStatus(j)), h('td', null, h('span', { class: 'ip' }, j.filter)),
           h('td', { class: 'num' }, fmtNum(j.currently_failed)), h('td', { class: 'num' }, fmtNum(j.currently_banned)),
           h('td', { class: 'num' }, fmtNum(j.total_failed)), h('td', { class: 'num' }, fmtNum(j.total_banned)),
           h('td', { class: 'ip' }, `${fmtDuration(j.bantime)} / ${fmtDuration(j.findtime)} / ${j.maxretry}`),
           h('td', { class: 'actions' }, h('a', { class: 'btn btn-sm', href: '#/jails/' + encodeURIComponent(j.name), 'aria-label': 'Open jail ' + j.name }, 'Open'))))))))));
-    } catch (e) { if (e.status !== 401) mount(body, errorCard(e, load)); }
+    });
+  }
+  async function load() {
+    try { list = await api.jails(); draw(); } catch (e) { if (e.status !== 401) mount(body, errorCard(e, load)); }
   }
   return poll(load);
 }
@@ -143,7 +178,8 @@ export function jailDetail(root, params) {
         h('div', { class: 'btn-group' },
           j.running ? h('button', { class: 'btn', type: 'button', onClick: async () => { if (await confirmDialog({ title: `Stop ${j.name}?`, message: 'The jail stops watching its logs. Current bans stay until they expire.', confirmLabel: 'Stop jail' })) action(() => api.stop(j.name), `${j.name} stopped.`); } }, 'Stop')
             : h('button', { class: 'btn btn-ok', type: 'button', disabled: !j.enabled, onClick: () => action(() => api.start(j.name), `${j.name} started.`) }, 'Start'),
-          h('a', { class: 'btn', href: '#/config/' + encodeURIComponent(j.name) }, 'Edit configuration'))),
+          h('a', { class: 'btn', href: '#/config/' + encodeURIComponent(j.name) }, 'Edit configuration'),
+          h('button', { class: 'btn btn-danger', type: 'button', onClick: async () => { if (await deleteJailFlow(j.name)) location.hash = '#/jails'; } }, 'Delete'))),
       h('div', { class: 'stat-grid', id: 'jail-stats', style: 'margin-bottom:16px' }),
       h('div', { class: 'grid-2' },
         card('Banned IPs', h('div', { id: 'banned-box' }), null, { flush: true }),
@@ -191,6 +227,11 @@ export function unbanButton(b, after) {
 }
 
 // ================= Bans =================
+let banSort = { key: 'banned_at', dir: 'desc' };
+const banCols = [
+  { key: 'ip', label: 'IP', type: 'ip' }, { key: 'jail', label: 'Jail', type: 'text' }, { key: 'banned_at', label: 'Banned at', type: 'time', first: 'desc' },
+  { key: 'expires_at', label: 'Expires in', type: 'time', get: (b) => (b.expires_at === null ? Infinity : b.expires_at) }, { key: 'failures', label: 'Failures', type: 'num', num: true }, { key: 'actions', label: '', sortable: false },
+];
 export function bans(root) {
   const st = { q: sessionStorage.getItem('oxguard.bq') || '', jail: '' };
   const qIn = h('input', { class: 'input', type: 'search', id: 'bq', placeholder: 'Search IP or jail', value: st.q, autocomplete: 'off', onInput: debounce((e) => { st.q = e.target.value.trim(); sessionStorage.setItem('oxguard.bq', st.q); load(); }) });
@@ -200,19 +241,25 @@ export function bans(root) {
   mount(root, pageHead('Bans'),
     h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-body' }, h('div', { class: 'form-row' },
       h('div', { style: 'flex:1;min-width:220px' }, field('Search', qIn, null, 'bq')), h('div', { style: 'min-width:180px' }, field('Jail', jSel, null, 'bj')), count))), box);
-  let jailsLoaded = false;
+  let jailsLoaded = false, lastList = [];
+  function drawBans() {
+    keepSortFocus(box, () => {
+      const rows = sortRows(lastList, banCols.find((c) => c.key === banSort.key), banSort.dir);
+      mount(box, h('section', { class: 'card card-flush', 'aria-label': 'Active bans' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap', style: '--table-max-h:70vh' }, h('table', { class: 'table' },
+        h('caption', { class: 'sr-only' }, 'Active bans across all jails'),
+        h('thead', null, sortHead(banCols, banSort, (k) => { banSort = nextSort(banSort, banCols, k); drawBans(); })),
+        h('tbody', null, rows.map((b) => h('tr', null, h('td', null, ipCell(b.ip)), h('td', null, h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(b.jail) }, b.jail)),
+          h('td', null, timeEl(b.banned_at, fmtDateTime(b.banned_at))), h('td', null, b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at)), h('td', { class: 'num' }, fmtNum(b.failures)),
+          h('td', { class: 'actions' }, b.matches && b.matches.length ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onClick: () => showMatches(b) }, 'Log lines') : null, ' ', unbanButton(b, load))))))))));
+    });
+  }
   async function load() {
     try {
       if (!jailsLoaded) { jailsLoaded = true; try { (await api.jails()).forEach((j) => jSel.append(h('option', { value: j.name }, j.name))); } catch { jailsLoaded = false; } }
       const list = await api.bans({ q: st.q, jail: st.jail });
       count.textContent = `${list.length} active ban${list.length === 1 ? '' : 's'}`;
       if (!list.length) return mount(box, h('div', { class: 'card' }, st.q || st.jail ? empty('search', 'No bans match', 'Clear the search or pick another jail.') : empty('bans', 'No bans right now', 'The gate is quiet.')));
-      mount(box, h('section', { class: 'card card-flush', 'aria-label': 'Active bans' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap', style: '--table-max-h:70vh' }, h('table', { class: 'table' },
-        h('caption', { class: 'sr-only' }, 'Active bans across all jails'),
-        h('thead', null, h('tr', null, ['IP', 'Jail', 'Banned at', 'Expires in', 'Failures', ''].map((t, i) => h('th', { scope: 'col', class: i === 4 ? 'num' : null }, t)))),
-        h('tbody', null, list.map((b) => h('tr', null, h('td', null, ipCell(b.ip)), h('td', null, h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(b.jail) }, b.jail)),
-          h('td', null, timeEl(b.banned_at, fmtDateTime(b.banned_at))), h('td', null, b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at)), h('td', { class: 'num' }, fmtNum(b.failures)),
-          h('td', { class: 'actions' }, b.matches && b.matches.length ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onClick: () => showMatches(b) }, 'Log lines') : null, ' ', unbanButton(b, load))))))))));
+      lastList = list; drawBans();
     } catch (e) { if (e.status !== 401) mount(box, errorCard(e, load)); }
   }
   return poll(() => (document.activeElement === qIn ? null : load()));

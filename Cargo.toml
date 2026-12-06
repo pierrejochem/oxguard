@@ -12,7 +12,7 @@ rust-version = "1.80"
 unsafe_code = "forbid"
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 panic = "abort"
 strip = true

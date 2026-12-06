@@ -236,10 +236,18 @@ pub struct FailRegex {
 impl FailRegex {
     /// Compile a fail2ban-dialect expression.
     pub fn new(raw: &str, use_dns: bool) -> Result<FailRegex> {
+        Self::with_multiline(raw, use_dns, false)
+    }
+
+    /// Compile; with `multiline` the regex runs over a `\n`-joined buffer and `^`/`$` match at line edges.
+    pub fn with_multiline(raw: &str, use_dns: bool, multiline: bool) -> Result<FailRegex> {
         if raw.trim().is_empty() {
             return Err(Error::Invalid { what: "regex", detail: "empty expression".into() });
         }
-        let resolved = pythonic_to_rust(&resolve_tags(raw, use_dns));
+        let mut resolved = pythonic_to_rust(&resolve_tags(raw, use_dns));
+        if multiline {
+            resolved = format!("(?m){resolved}");
+        }
         let re = fancy_regex::RegexBuilder::new(&resolved)
             .backtrack_limit(2_000_000)
             .build()

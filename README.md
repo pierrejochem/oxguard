@@ -41,7 +41,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
 | `GET /events` | live event stream (SSE) |
 | `POST /jails/{name}/ban`, `/unban`, `/start`, `/stop` | control |
-| `GET /config`, `PUT /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
+| `GET /config`, `POST /config/jails`, `PUT`/`DELETE /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
 | `GET /filters/{name}`, `POST /filters/test` | filter inspection and regex tester |
 | `GET /metrics` (outside `/api/v1`) | Prometheus text format |
 
@@ -50,17 +50,17 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Area | State |
 |---|---|
 | INI config with `%(x)s`, `[INCLUDES]`, `.local`, `.d/`, `known/`, `<tags>` | ported |
-| Filters: `<HOST>`, `<F-*>`, prefregex, ignoreregex, datepattern, alt groups | ported (single-line) |
+| Filters: `<HOST>`, `<F-*>`, prefregex, ignoreregex, datepattern, alt groups, multi-line (`maxlines`, `mlfid`) | ported |
 | Date detection: default templates, EPOCH, TAI64N, `{DATE}`, `{^LN-BEG}` | ported |
 | Fail/ban manager, ignoreip (CIDR), ban-time increment, permanent bans | ported |
 | Actions from `action.d` (iptables, nftables, ...) | ported, run with `sh -c` |
 | Backends: polling files (rotation aware), systemd via `journalctl -f` | ported |
 | Persistence and history | [Turso](https://github.com/tursodatabase/turso) (embedded, SQLite compatible) |
 | Dashboard, JSON API, SSE live feed, `/metrics` (Prometheus) | new |
-| Multi-line filters (`maxlines` > 1, `mlfid`), pyinotify, gamin, `fail2ban-client` socket | not yet |
+| pyinotify, gamin, `fail2ban-client` socket | not yet |
 
 Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
-(`crates/oxguard-core/tests/samples.rs`). Currently 82% of the annotated lines agree; most of the rest are multi-line cases.
+(`crates/oxguard-core/tests/samples.rs`). Currently all 1367 annotated lines agree (100%).
 
 ## Layout
 
@@ -79,7 +79,7 @@ cargo clippy --release --all-targets
 cargo run --release -- -c config check     # load the stock configuration
 ```
 
-`OXGUARD_MIN_PARITY=<percent>` raises the required sample-log agreement in `tests/samples.rs` (default 80).
+`OXGUARD_MIN_PARITY=<percent>` raises the required sample-log agreement in `tests/samples.rs` (default 99).
 
 ## Security notes
 

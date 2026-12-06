@@ -162,6 +162,66 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirm', danger
   });
 }
 
+// ---------- sortable tables ----------
+/** Sortable key for an IPv4/IPv6 address (CIDR suffix ignored): [family, ...numeric parts]. Non-IPs sort after IPs. */
+export function ipKey(v) {
+  const t = String(v ?? '').split('/')[0].trim();
+  let m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(t);
+  if (m) return [4, +m[1], +m[2], +m[3], +m[4], 0, 0, 0, 0];
+  if (t.includes(':') && /^[0-9a-fA-F:]+$/.test(t)) {
+    const [a, b] = t.split('::');
+    if (t.split('::').length <= 2) {
+      const head = a ? a.split(':') : [], tail = b !== undefined && b ? b.split(':') : [];
+      const gap = b === undefined ? 0 : 8 - head.length - tail.length;
+      const g = b === undefined ? head : [...head, ...Array(Math.max(0, gap)).fill('0'), ...tail];
+      if (g.length === 8) return [6, ...g.map((x) => parseInt(x || '0', 16) || 0)];
+    }
+  }
+  return [9];
+}
+const cmpArr = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? 0) - (b[i] ?? 0); if (d) return d; } return 0; };
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+/** Compare two column values. type: text | num | time | ip. null/undefined always sort last (direction aware via sortRows). */
+function cmpVal(a, b, type) {
+  if (type === 'ip') { const d = cmpArr(ipKey(a), ipKey(b)); return d || collator.compare(String(a), String(b)); }
+  if (type === 'num' || type === 'time') return a === b ? 0 : a < b ? -1 : 1;
+  return collator.compare(String(a), String(b));
+}
+/** Stable sort of rows by column (cols entry: {key, type, get}). dir: 'asc'|'desc'. Returns a new array. */
+export function sortRows(rows, col, dir) {
+  if (!col) return rows.slice();
+  const sign = dir === 'desc' ? -1 : 1;
+  const get = col.get || ((r) => r[col.key]);
+  return rows.map((r, i) => ({ r, i, v: get(r) })).sort((x, y) => {
+    const xn = x.v === null || x.v === undefined, yn = y.v === null || y.v === undefined;
+    if (xn || yn) return xn && yn ? x.i - y.i : xn ? 1 : -1;
+    return sign * cmpVal(x.v, y.v, col.type || 'text') || x.i - y.i;
+  }).map((x) => x.r);
+}
+/** Header row. cols: [{key, label, type, num, sortable=true}]. st: {key, dir}. onSort(key) is called on click, Enter and Space (native button). */
+export function sortHead(cols, st, onSort) {
+  return h('tr', null, cols.map((c) => {
+    const cls = c.num ? 'num' : null;
+    if (c.sortable === false) return h('th', { scope: 'col', class: cls }, c.label || h('span', { class: 'sr-only' }, 'Actions'));
+    const active = st.key === c.key;
+    return h('th', { scope: 'col', class: cls, 'aria-sort': active ? (st.dir === 'desc' ? 'descending' : 'ascending') : 'none' },
+      h('button', { class: 'sort', type: 'button', 'data-sort': c.key, onClick: () => onSort(c.key) }, c.label));
+  }));
+}
+/** Next sort state after clicking column key: same column flips, new column starts asc (numeric columns, or cols with first:'desc', start desc). */
+export function nextSort(st, cols, key) {
+  if (st.key === key) return { key, dir: st.dir === 'asc' ? 'desc' : 'asc' };
+  const c = cols.find((x) => x.key === key);
+  return { key, dir: c && (c.first || (c.num ? 'desc' : 'asc')) };
+}
+/** Run render() and put keyboard focus back on the same sort button (re-render replaces the DOM). */
+export function keepSortFocus(container, render) {
+  const a = document.activeElement;
+  const key = a && container.contains(a) && a.dataset ? a.dataset.sort : null;
+  render();
+  if (key) container.querySelector(`button[data-sort="${CSS.escape(key)}"]`)?.focus();
+}
+
 // ---------- charts ----------
 function niceMax(v) {
   if (v <= 4) return 4;

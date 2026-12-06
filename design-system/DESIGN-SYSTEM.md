@@ -99,7 +99,7 @@ Inter for UI, 700 for headings, tracking -0.02em on headings. JetBrains Mono for
 | Badge / pill | `.badge-ok/warn/danger/info/neutral`, `.tag` | Status and names | Colour plus a word, never colour alone | Long sentences |
 | Card | `.card` `.card-head` `.card-body` `.card-flush` | Group one idea | `<section>` with a heading | Nest cards |
 | Stat tile | `.stat` `.stat-emphasis` | One number | Label, value, one-line note | Put charts inside |
-| Table | `.table` `.table-wrap` `.num` `.ip` `.actions` | Lists | `<caption>` (can be `.sr-only`), `<th scope>`, sticky header via `--table-max-h`, right-align numbers | Click-only rows without a real link or button |
+| Table | `.table` `.table-wrap` `.num` `.ip` `.actions` | Lists | `<caption>` (can be `.sr-only`), `<th scope>`, sticky header via `--table-max-h`, right-align numbers; sortable columns per 3.1 | Click-only rows without a real link or button |
 | Tabs | `.tabs` `.tab` `.tabpanel` | Sibling panels | `role=tablist/tab/tabpanel`, arrow keys | Use for navigation between pages |
 | Nav / sidebar | `.shell` `.sidebar` `.nav` `.topbar` `.scrim` | App frame | `aria-current="page"`; collapses at 860px into an off-canvas menu | Hide nav items by colour only |
 | Alert | `.alert-info/warn/danger/ok` | Inline, persistent messages | `role="alert"` only for errors | Use for transient feedback |
@@ -110,6 +110,21 @@ Inter for UI, 700 for headings, tracking -0.02em on headings. JetBrains Mono for
 | Code / log | `.code` `.log` `.diff-add/del/ctx` | Regex, logs, diffs | Plain text only; wrap with `overflow-wrap:anywhere` | Render log text as markup |
 | Charts | `.chart` `.line-1/2` `.area-1/2` `.peak` `.legend` `.swatch` `.sparkline` `.meter` | Inline SVG | `role="img"` + summary label; keyboard-readable | Colour as the only series separator |
 | Tooltip | `[data-tip]` | Short hint on hover and focus | Never hide essential info in it | Put interactive content in it |
+
+### 3.1 Sortable tables
+
+- A sortable header is `<th scope="col" aria-sort="none|ascending|descending"><button class="sort" type="button">Label</button></th>`. The arrow comes from CSS (`button.sort::after`), so the `aria-sort` value is the only state. Exactly one column carries `ascending` or `descending`, the others `none`.
+- The `<button>` makes the header work with mouse, Enter and Space. Re-rendering the table must restore focus to the same sort button (`keepSortFocus` in `dashboard/ui/ui.js`); polling must not drop it.
+- First click on a column sorts ascending, except numeric columns and newest-first time columns, which start descending (largest or newest on top). A second click flips. Columns with no meaningful order (actions, combined values) get a plain `<th>` with `.sr-only` text.
+- Comparison is typed: `text` uses a natural, case-insensitive collator ("sshd2" before "sshd10"); `num` and `time` compare numbers; `ip` compares numerically (IPv4 before IPv6, CIDR suffix ignored), so 192.0.2.9 sorts before 192.0.2.100. Empty values sort last in both directions. A permanent ban counts as the furthest expiry. Ties keep server order (stable).
+- Right-aligned `.num` headers keep the button inside the `th` so the arrow sits next to the label.
+
+### 3.2 Create and delete dialogs
+
+- Creating an object uses a wide `.dialog` with a `.form-grid`; the primary action ("Create jail") sits in `.dialog-foot`, the form submits on Enter. Focus goes to the first field. Field errors use `.field-error` plus `aria-invalid` and show on input and blur; on submit the first invalid field takes focus. A server refusal shows in an `.alert-danger` inside the dialog, and the dialog stays open.
+- Deleting uses `confirmDialog` with `danger: true`. The text names the object and the real consequence, including the case where the action does something milder than asked ("a jail defined in the stock jail.conf is disabled instead of removed"). Focus starts on Cancel.
+- After a change that needs a reload, offer "Reload now" or "Later" in a dialog. A toast is not used because the step is not optional.
+- `.dialog` is a flex column: head and foot stay in view on short screens, only `.dialog-body` scrolls.
 
 ## 4. Accessibility
 
@@ -167,9 +182,9 @@ Known limit: `--ox-ember-500` on white is 3.10, so it is never used as light-the
 - **Colour independence:** status is colour plus text (badge word, caption). Chart series differ by hue and lightness, and the legend names them.
 - **Targets:** at least 28px tall (`.btn-sm`), 36px default, 40px nav items.
 - **Live regions:** toasts `aria-live="polite"` (errors `role="alert"`), filter-tester results `aria-live="polite"`, ban count under the search field `aria-live="polite"`. The live event feed is not announced (it would flood a screen reader); it carries `aria-live="off"`.
-- **Tables:** `<caption>`, `<th scope>`. Sticky headers do not change the DOM order.
+- **Tables:** `<caption>`, `<th scope>`. Sticky headers do not change the DOM order. Sortable headers expose `aria-sort` on the `th` and are real buttons (3.1).
 - **Forms:** every control has a visible `<label>`; hints are linked with `aria-describedby`; invalid fields set `aria-invalid="true"` and show text, not only a red border.
-- **Responsive:** layouts hold down to 360px. The sidebar becomes an off-canvas menu under 860px; tables scroll inside `.table-wrap`.
+- **Responsive:** layouts hold down to 360px. The sidebar becomes an off-canvas menu under 860px (the `.shell` grid is `auto 1fr` there, so the topbar never stretches on short pages); tables scroll inside `.table-wrap`; dialogs scroll their body.
 
 ## 5. Data visualisation
 

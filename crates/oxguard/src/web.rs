@@ -104,7 +104,8 @@ pub fn router(app: App) -> Router {
         .route("/timeseries", get(timeseries))
         .route("/events", get(events))
         .route("/config", get(config))
-        .route("/config/jails/:name", put(put_jail))
+        .route("/config/jails", post(create_jail))
+        .route("/config/jails/:name", put(put_jail).delete(delete_jail))
         .route("/config/global", put(put_global))
         .route("/config/validate", post(validate))
         .route("/reload", post(reload))
@@ -295,6 +296,53 @@ async fn put_jail(State(a): State<App>, Path(n): Path<String>, Json(b): Json<Opt
     check_jail(&a, &n, &b.options)?;
     let path = write_local(a.engine.config_dir(), "jail.d", &format!("{n}.local"), &n, &b.options)?;
     Ok(Json(json!({ "ok": true, "path": path })))
+}
+
+#[derive(Deserialize)]
+struct CreateBody {
+    name: String,
+    options: BTreeMap<String, String>,
+}
+
+async fn create_jail(State(a): State<App>, Json(b): Json<CreateBody>) -> ApiResult {
+    if !valid_name(&b.name) || b.name.eq_ignore_ascii_case("default") || b.name.eq_ignore_ascii_case("includes") {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+    }
+    let exists = a.engine.config_dir().read_layered("", "jail").map(|i| i.has_section(&b.name)).unwrap_or(false);
+    if exists || a.engine.jail(&b.name).is_ok() {
+        return Err(ApiError(StatusCode::CONFLICT, format!("jail `{}` already exists", b.name)));
+    }
+    check_jail(&a, &b.name, &b.options)?;
+    let path = write_local(a.engine.config_dir(), "jail.d", &format!("{}.local", b.name), &b.name, &b.options)?;
+    Ok(Json(json!({ "ok": true, "path": path })))
+}
+
+async fn delete_jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    if !valid_name(&n) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+    }
+    let cfg = a.engine.config_dir();
+    let defined = cfg.read_layered("", "jail").map(|i| i.has_section(&n)).unwrap_or(false);
+    if !defined && a.engine.jail(&n).is_err() {
+        return Err(ApiError(StatusCode::NOT_FOUND, format!("jail `{n}` not found")));
+    }
+    if a.engine.jail(&n).is_ok() {
+        a.engine.stop_jail(&n).await?;
+    }
+    let file = cfg.root.join("jail.d").join(format!("{n}.local"));
+    if file.exists() {
+        std::fs::remove_file(&file).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", file.display())))?;
+    }
+    // still defined in a stock file: disable instead of removing
+    let still = cfg.read_layered("", "jail")?.has_section(&n);
+    if still {
+        let mut o = BTreeMap::new();
+        o.insert("enabled".to_string(), "false".to_string());
+        write_local(cfg, "jail.d", &format!("{n}.local"), &n, &o)?;
+        Ok(Json(json!({ "ok": true, "note": "disabled" })))
+    } else {
+        Ok(Json(json!({ "ok": true, "note": "removed override" })))
+    }
 }
 
 async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResult {

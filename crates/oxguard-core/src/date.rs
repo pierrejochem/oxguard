@@ -49,7 +49,9 @@ fn token_regex(tok: &str) -> Option<&'static str> {
         "e" => r"(?P<d>[1-2]\d|[ 0]?[1-9]|3[0-1])",
         "m" => r"(?P<m>0?[1-9]|1[0-2])",
         "Exm" => r"(?P<m>0[1-9]|1[0-2])",
-        "Y" | "ExY" => r"(?P<Y>\d{4})",
+        "Y" => r"(?P<Y>\d{4})",
+        // fail2ban limits `ExY` to years near now (and its 2001 test date): 2000-2039
+        "ExY" => r"(?P<Y>20[0-3]\d)",
         "y" | "Exy" => r"(?P<y>\d\d)",
         "H" => r"(?P<H>[0-1]?\d|2[0-3])",
         "ExH" => r"(?P<H>[0-1]\d|2[0-3])",
@@ -210,7 +212,7 @@ impl DateTemplate {
                 let hex = &m.as_str()[1..17];
                 let secs = u64::from_str_radix(hex, 16).ok()?;
                 let nanos = u32::from_str_radix(&m.as_str()[17..25], 16).ok()?;
-                let epoch = (secs as i128 - 4_611_686_018_427_387_914i128) as f64
+                let epoch = (secs as i128 - 4_611_686_018_427_387_904i128) as f64
                     + f64::from(nanos) / 1e9;
                 Some(DateMatch { start: m.start(), end: m.end(), epoch })
             }
@@ -296,6 +298,10 @@ fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
         Local.from_local_datetime(&naive).earliest()?.timestamp()
     };
     let mut epoch = epoch as f64 + frac;
+    // A time without a date means today, or yesterday when that would lie in the future.
+    if !has_date && !had_year && epoch > now as f64 {
+        epoch -= 86_400.0;
+    }
     // A yearless date in the future is last year's (log rotation across new year).
     if !had_year && has_date && epoch > now as f64 + 86_400.0 {
         let prev = NaiveDate::from_ymd_opt(year - 1, month, day.max(1))?.and_hms_opt(hour, minute, second)?;
@@ -317,14 +323,56 @@ fn zone_offset(z: &str) -> Option<i64> {
             };
             Some(sign * (h * 3600 + m * 60))
         }
-        _ => None,
+        _ => TZ_ABBR.iter().find(|(_, names)| names.split(' ').any(|n| n == z)).map(|(h, _)| (*h * 3600.0) as i64),
     }
 }
+
+/// Offsets (hours) of the time zone abbreviations fail2ban knows.
+const TZ_ABBR: &[(f64, &str)] = &[
+    (-12.0, "Y"),
+    (-11.0, "X NUT SST"),
+    (-10.0, "W CKT HAST HST TAHT TKT"),
+    (-9.0, "V AKST GAMT GIT HADT HNY"),
+    (-8.0, "U AKDT CIST HAY HNP PST PT"),
+    (-7.0, "T HAP HNR MST PDT"),
+    (-6.0, "S CST EAST GALT HAR HNC MDT"),
+    (-5.0, "R CDT COT EASST ECT EST ET HAC HNE PET"),
+    (-4.0, "Q AST BOT CLT COST EDT FKT GYT HAE HNA PYT"),
+    (-3.0, "P ADT ART BRT CLST FKST GFT HAA PMST PYST SRT UYT WGT"),
+    (-2.0, "O BRST FNT PMDT UYST WGST"),
+    (-1.0, "N AZOT CVT EGT"),
+    (0.0, "Z EGST GMT UTC WET WT"),
+    (1.0, "A CET DFT WAT WEDT WEST"),
+    (2.0, "B CAT CEDT CEST EET SAST WAST"),
+    (3.0, "C EAT EEDT EEST IDT MSK"),
+    (4.0, "D AMT AZT GET GST KUYT MSD MUT RET SAMT SCT"),
+    (5.0, "E AMST AQTT AZST HMT MAWT MVT PKT TFT TJT TMT UZT YEKT"),
+    (6.0, "F ALMT BIOT BTT IOT KGT NOVT OMST YEKST"),
+    (7.0, "G CXT DAVT HOVT ICT KRAT NOVST OMSST THA WIB"),
+    (8.0, "H ACT AWST BDT BNT CAST HKT IRKT KRAST MYT PHT SGT ULAT WITA WST"),
+    (9.0, "I AWDT IRKST JST KST PWT TLT WDT WIT YAKT"),
+    (10.0, "K AEST ChST PGT VLAT YAKST YAPT"),
+    (11.0, "L AEDT LHDT MAGT NCT PONT SBT VLAST VUT"),
+    (12.0, "M ANAST ANAT FJT GILT MAGST MHT NZST PETST PETT TVT WFT"),
+    (13.0, "FJST NZDT"),
+    (11.5, "NFT"),
+    (10.5, "ACDT LHST"),
+    (9.5, "ACST"),
+    (6.5, "CCT MMT"),
+    (5.75, "NPT"),
+    (5.5, "SLT"),
+    (4.5, "AFT IRDT"),
+    (3.5, "IRST"),
+    (-2.5, "HAT NDT"),
+    (-3.5, "HNT NST NT"),
+    (-4.5, "HLV VET"),
+    (-9.5, "MART MIT"),
+];
 
 /// Finds dates using a list of templates, remembering the last one that matched.
 #[derive(Debug, Clone)]
 pub struct DateDetector {
-    templates: Vec<DateTemplate>,
+    templates: std::sync::Arc<Vec<DateTemplate>>,
     last: usize,
 }
 
@@ -349,7 +397,7 @@ impl DateDetector {
             }
         }
         anchored.extend(plain);
-        DateDetector { templates: anchored, last: 0 }
+        DateDetector { templates: std::sync::Arc::new(anchored), last: 0 }
     }
 
     /// Detector for one user-supplied `datepattern` (may be several lines).
@@ -357,7 +405,7 @@ impl DateDetector {
         let mut t = Vec::new();
         for line in pattern.lines().map(str::trim).filter(|l| !l.is_empty()) {
             if line.eq_ignore_ascii_case("{^LN-BEG}") {
-                t.extend(Self::with_defaults().templates.into_iter().filter(|x| x.line_begin));
+                t.extend(Self::with_defaults().templates.iter().filter(|x| x.line_begin).cloned());
             } else if line.contains("{DATE}") {
                 for d in DEFAULT_TEMPLATES {
                     let d = d.trim_start_matches("{^LN-BEG}").trim_start_matches('^');
@@ -375,23 +423,40 @@ impl DateDetector {
         if t.is_empty() {
             return Ok(Self::with_defaults());
         }
-        Ok(DateDetector { templates: t, last: 0 })
+        Ok(DateDetector { templates: std::sync::Arc::new(t), last: 0 })
     }
 
     /// Detect the date in `line`; `now` resolves yearless dates.
     pub fn detect(&mut self, line: &str, now: i64) -> Option<DateMatch> {
+        // fast path: the template that matched last time, when it matches at the line start
         if let Some(t) = self.templates.get(self.last) {
             if let Some(m) = t.find(line, now) {
-                return Some(m);
+                if m.start == 0 {
+                    // an empty date group only anchors a line that carries no date of its own
+                    return (m.end > m.start).then_some(m);
+                }
             }
         }
+        // otherwise the match nearest to the line start wins, earlier templates first
+        let mut best: Option<(usize, DateMatch)> = None;
         for (i, t) in self.templates.iter().enumerate() {
             if let Some(m) = t.find(line, now) {
-                self.last = i;
-                return Some(m);
+                if best.as_ref().is_none_or(|(_, b)| m.start < b.start) {
+                    let at_start = m.start == 0;
+                    best = Some((i, m));
+                    if at_start {
+                        break;
+                    }
+                }
             }
         }
-        None
+        let (i, m) = best?;
+        if m.end > m.start {
+            self.last = i;
+            Some(m)
+        } else {
+            None
+        }
     }
 }
 
@@ -443,3 +508,32 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+
+    #[test]
+    fn date_placeholder_with_prefix() {
+        let mut d = DateDetector::with_pattern(r#"{^LN-BEG}time="{DATE}"\s+"#).unwrap();
+        let line = r#"time="2025-06-24T15:47:35+02:00" level=error msg="x""#;
+        let m = d.detect(line, 1_750_000_000).expect("date");
+        assert_eq!(m.epoch as i64, 1_750_772_855);
+        assert!(line[m.end..].starts_with("level"));
+    }
+
+    #[test]
+    fn group_one_with_leading_optional() {
+        let pat = r"^(?:=[^=]+={3,} )?(%ExY(?P<_sep>[-/.])%m(?P=_sep)%d[T ]%H:%M:%S(?:[.,]%f)?(?:\s*%z)?)";
+        let t = DateTemplate::new(pat).expect("compiles");
+        let line = "=INFO REPORT==== 2013-07-14 17:53:40 ===";
+        let m = t.find(line, 1_124_013_600).expect("date");
+        assert_eq!(&line[m.start..m.end], "2013-07-14 17:53:40");
+    }
+
+    #[test]
+    fn tai64n_value() {
+        let t = DateTemplate::new("TAI64N").unwrap();
+        assert_eq!(t.find("@400000004c91b044077a9e94 x", 0).unwrap().epoch as i64, 1_284_616_260);
+    }
+}

@@ -1,7 +1,7 @@
 // views2.js: Filter tester, Configuration, Settings.
 import { api, getToken, setToken, isMock, setMock } from './api.js';
 import { h, mount, clear, badge, empty, field, card, toast, openDialog, fmtNum, fmtDateTime, skeletonCard } from './ui.js';
-import { pageHead, errorCard, prefs } from './views.js';
+import { pageHead, errorCard, prefs, offerReload, deleteJailFlow } from './views.js';
 
 // ---------- theme ----------
 export const getThemePref = () => localStorage.getItem('oxguard.theme') || 'system';
@@ -113,11 +113,69 @@ export function configView(root, params) {
   let cfg = null;
   const body = h('div', null, skeletonCard(8));
   const reloadBtn = h('button', { class: 'btn', type: 'button', onClick: doReload }, 'Reload configuration');
-  mount(root, pageHead('Configuration', reloadBtn), body);
+  const newBtn = h('button', { class: 'btn btn-primary', type: 'button', onClick: () => newJail() }, 'New jail');
+  mount(root, pageHead('Configuration', newBtn, reloadBtn), body);
 
   async function doReload() {
     try { await api.reload(); toast('Configuration reloaded.'); } catch (e) { toast(e.message, 'error'); }
   }
+  const NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+  function newJail() {
+    const name = h('input', { class: 'input mono', id: 'nj-name', maxlength: 64, spellcheck: 'false', autocomplete: 'off', 'aria-required': 'true' });
+    const filters = Array.from(new Set(cfg.filters || []));
+    const filter = h('select', { class: 'select', id: 'nj-filter', 'aria-required': 'true' }, h('option', { value: '' }, 'Choose a filter'), filters.map((x) => h('option', { value: x }, x)));
+    const logpath = h('input', { class: 'input mono', id: 'nj-log', placeholder: '/var/log/example.log', spellcheck: 'false', autocomplete: 'off' });
+    const maxretry = h('input', { class: 'input mono', id: 'nj-max', value: '5', inputmode: 'numeric', autocomplete: 'off' });
+    const findtime = h('input', { class: 'input mono', id: 'nj-find', value: '10m', spellcheck: 'false', autocomplete: 'off' });
+    const bantime = h('input', { class: 'input mono', id: 'nj-ban', value: '1h', spellcheck: 'false', autocomplete: 'off' });
+    const enabled = h('input', { type: 'checkbox', role: 'switch', id: 'nj-en', checked: true });
+    const errs = {};
+    const mk = (label, c, hint, id, check) => {
+      const err = h('div', { class: 'field-error', id: id + '-err', role: 'status' });
+      errs[id] = { c, err, check };
+      const w = field(label, c, hint, id); w.append(err);
+      c.setAttribute('aria-describedby', id + '-hint ' + id + '-err');
+      const run = () => { const m = check(c.value.trim()); err.textContent = m; c.setAttribute('aria-invalid', m ? 'true' : 'false'); return m; };
+      c.addEventListener('input', run); c.addEventListener('blur', run); errs[id].run = run;
+      return w;
+    };
+    const exists = (v) => (cfg.jails[v] ? `A jail named ${v} already exists.` : '');
+    const fields = [
+      mk('Name', name, 'Letters, digits, underscore, dot and hyphen. Up to 64 characters.', 'nj-name', (v) => (NAME_RE.test(v) ? exists(v) : 'Use 1 to 64 letters, digits, underscore, dot or hyphen.')),
+      mk('Filter', filter, 'The pattern set that decides what counts as a failure.', 'nj-filter', (v) => (v ? '' : 'Choose a filter.')),
+      mk('Log path', logpath, 'One path or glob. Add more in the editor afterwards.', 'nj-log', () => ''),
+      mk('Max retry', maxretry, 'Failures within findtime before a ban.', 'nj-max', hintFor.int),
+      mk('Find time', findtime, 'Example: 10m.', 'nj-find', (v) => (v && !hintFor.time(v) ? '' : hintFor.time('')) ),
+      mk('Ban time', bantime, 'Example: 1h. -1 is permanent.', 'nj-ban', (v) => (v && !hintFor.time(v) ? '' : hintFor.time(''))),
+    ];
+    const formErr = h('div');
+    const create = h('button', { class: 'btn btn-primary', type: 'button', onClick: () => form.requestSubmit() }, 'Create jail');
+    const form = h('form', { novalidate: true, onSubmit: async (e) => {
+      e.preventDefault();
+      mount(formErr);
+      let bad = null;
+      for (const x of Object.values(errs)) if (x.run() && !bad) bad = x.c;
+      if (bad) return bad.focus();
+      const options = { filter: filter.value, maxretry: maxretry.value.trim(), findtime: findtime.value.trim(), bantime: bantime.value.trim(), enabled: enabled.checked ? 'true' : 'false' };
+      if (logpath.value.trim()) options.logpath = logpath.value.trim();
+      create.disabled = true;
+      try {
+        const r = await api.createJail(name.value.trim(), options);
+        cfg.jails[name.value.trim()] = options;
+        const n = name.value.trim();
+        toast(`Created ${n}${r.path ? ' in ' + r.path : ''}.`);
+        dlg.close();
+        params[0] = n; history.replaceState(null, '', '#/config/' + encodeURIComponent(n)); draw();
+        offerReload(`${n} is saved but not running yet. Reload to start it.`);
+      } catch (x) {
+        create.disabled = false;
+        mount(formErr, h('div', { class: 'alert alert-danger', role: 'alert' }, h('div', null, h('strong', null, 'The daemon refused this jail.'), h('div', null, x.message))));
+      }
+    } }, h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, fields), h('div', { class: 'field' }, h('label', { class: 'switch' }, enabled, h('span', { class: 'switch-track' }), h('span', null, 'Enabled')), h('div', { class: 'hint' }, 'A disabled jail is saved but never started.')), formErr));
+    const dlg = openDialog({ title: 'New jail', wide: true, body: form, actions: [h('button', { class: 'btn', type: 'button', onClick: () => dlg.close() }, 'Cancel'), create] });
+    name.focus();
+  }
+
   async function load() {
     try { cfg = await api.config(); } catch (e) { return e.status !== 401 && mount(body, errorCard(e, load)); }
     draw();
@@ -193,7 +251,7 @@ export function configView(root, params) {
     return h('form', { onSubmit: preview, novalidate: true }, card(`Edit ${name}`, h('div', { class: 'stack' },
       h('div', { class: 'form-grid cfg-grid' }, fields),
       field('Other options', extra, 'One per line as key = value. Anything not listed above ends up here.', 'cf-extra'),
-      h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Review changes'), h('button', { class: 'btn btn-ghost', type: 'button', onClick: draw }, 'Discard changes')),
+      h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Review changes'), h('button', { class: 'btn btn-ghost', type: 'button', onClick: draw }, 'Discard changes'), h('button', { class: 'btn btn-danger', type: 'button', style: 'margin-left:auto', onClick: async () => { if (await deleteJailFlow(name)) { params[0] = ''; history.replaceState(null, '', '#/config'); load(); } } }, 'Delete jail')),
       h('p', { class: 'hint' }, 'Saving writes an override file next to the original. The original is never edited.'))));
   }
 

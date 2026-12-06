@@ -5,9 +5,15 @@ use oxguard_core::ini::{ConfigDir, Options};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let cfg = ConfigDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config"));
-    let def = FilterDef::load(&cfg, &a[1], &Options::new()).unwrap();
+    let mut opts = Options::new();
+    for kv in std::env::var("DBG_OPTS").unwrap_or_default().split(";;").filter(|x| !x.is_empty()) {
+        if let Some((k, v)) = kv.split_once('=') {
+            opts.insert(k.to_string(), v.to_string());
+        }
+    }
+    let def = FilterDef::load(&cfg, &a[1], &opts).unwrap();
     println!("PREF: {:?}", def.prefregex);
-    for f in def.failregex.iter().take(3) {
+    for f in def.failregex.iter().take(1) {
         println!("FAIL: {f}");
     }
     if let Some(p) = &def.prefregex {
@@ -26,7 +32,7 @@ fn main() {
         }
     }
     let mut dd = oxguard_core::date::DateDetector::with_defaults();
-    let line = "Jun 21 16:47:48 digital-mlhhyiqscv sshd[13709]: error: PAM: Authentication failure for myhlj1374 from 192.030.0.6";
+    let line = a[2].as_str();
     println!("date: {:?}", dd.detect(line, 1_124_013_600));
     println!("datepattern: {:?}", def.datepattern);
     if let Some(dp) = &def.datepattern {
@@ -34,7 +40,9 @@ fn main() {
         println!("date2: {:?}", d2.detect(line, 1_124_013_600));
     }
     let mut f = Filter::compile(def, UseDns::No).unwrap();
-    println!("{:?}", f.process_line(&a[2], 1_124_013_600));
+    for l in &a[2..] {
+        println!("{:?}", f.process_line(l, 1_124_013_600));
+    }
 }
 
 #[allow(dead_code)]

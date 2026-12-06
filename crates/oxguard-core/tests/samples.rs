@@ -36,6 +36,26 @@ fn param_sets(first_line: &str) -> Vec<Options> {
         .collect()
 }
 
+/// Evaluate the tiny constraint language of failJSON (`opts.get('k') == 'v'`, `name == 'x'`, `!=`).
+fn constraint_holds(c: &str, name: &str, opts: &Options) -> bool {
+    let (lhs, op, rhs) = if let Some((l, r)) = c.split_once("!=") {
+        (l.trim(), false, r.trim())
+    } else if let Some((l, r)) = c.split_once("==") {
+        (l.trim(), true, r.trim())
+    } else {
+        return true;
+    };
+    let rhs = rhs.trim_matches(|ch| ch == '\'' || ch == '"');
+    let actual: Option<String> = if lhs == "name" {
+        Some(name.to_string())
+    } else if let Some(k) = lhs.strip_prefix("opts.get(").and_then(|x| x.strip_suffix(')')) {
+        opts.get(k.trim_matches(|ch| ch == '\'' || ch == '"')).cloned()
+    } else {
+        return true;
+    };
+    (actual.as_deref() == Some(rhs)) == op
+}
+
 fn iso_epoch(s: &str) -> Option<i64> {
     let n = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").ok()?;
     Some(Local.from_local_datetime(&n).earliest()?.timestamp())
@@ -47,26 +67,47 @@ struct Stats {
     failures: Vec<String>,
 }
 
+type Segment<'a> = (Vec<Options>, Vec<(usize, &'a str)>);
+
 fn run_file(cfg: &ConfigDir, path: &Path, name: &str, st: &mut Stats) {
     let Ok(text) = std::fs::read_to_string(path) else { return };
-    let first = text.lines().next().unwrap_or("");
-    for params in param_sets(first) {
-        let def = match FilterDef::load(cfg, name, &params) {
+    // a `# filterOptions:` line applies to the lines after it, up to the next such line
+    let mut segments: Vec<Segment> = vec![(vec![Options::new()], vec![])];
+    for (n, line) in text.lines().enumerate() {
+        if line.starts_with("# filterOptions:") {
+            segments.push((param_sets(line), vec![]));
+        } else if let Some(seg) = segments.last_mut() {
+            seg.1.push((n, line));
+        }
+    }
+    for (sets, lines) in segments {
+        for params in sets {
+            run_segment(cfg, name, &params, &lines, st);
+        }
+    }
+}
+
+fn run_segment(cfg: &ConfigDir, name: &str, params: &Options, lines: &[(usize, &str)], st: &mut Stats) {
+    {
+        let def = match FilterDef::load(cfg, name, params) {
             Ok(d) => d,
             Err(e) => {
-                st.failures.push(format!("{name}: cannot load filter: {e}"));
-                continue;
+                // some sample logs belong to filters that only exist in fail2ban's test suite
+                if cfg.root.join("filter.d").join(format!("{name}.conf")).exists() {
+                    st.failures.push(format!("{name}: cannot load filter: {e}"));
+                }
+                return;
             }
         };
         let mut filter = match Filter::compile(def, UseDns::Raw) {
             Ok(f) => f,
             Err(e) => {
                 st.failures.push(format!("{name}: cannot compile: {e}"));
-                continue;
+                return;
             }
         };
         let mut expect: Option<Value> = None;
-        for (n, line) in text.lines().enumerate() {
+        for &(n, line) in lines {
             if let Some(j) = line.strip_prefix("# failJSON:") {
                 expect = serde_json::from_str(j.trim()).ok();
                 continue;
@@ -74,9 +115,32 @@ fn run_file(cfg: &ConfigDir, path: &Path, name: &str, st: &mut Stats) {
             if line.starts_with('#') || line.trim().is_empty() {
                 continue;
             }
-            let Some(exp) = expect.take() else { continue };
+            let Some(exp) = expect.take() else {
+                // unannotated lines still feed multi-line state
+                filter.process_line(line, NOW);
+                continue;
+            };
+            let prefixed;
+            let line = match params.get("test.prefix-line") {
+                Some(p) => {
+                    prefixed = format!("{p}{line}");
+                    prefixed.as_str()
+                }
+                None => line,
+            };
+            if let Some(c) = exp["constraint"].as_str() {
+                if !constraint_holds(c, name, params) {
+                    filter.process_line(line, NOW);
+                    continue;
+                }
+            }
             st.total += 1;
-            let out = filter.process_line(line, NOW);
+            let out = if params.get("logtype").is_some_and(|t| t == "journal") && exp.get("time").is_none() {
+                // journal entries arrive with their own timestamp, so nothing is detected in the text
+                filter.process_line_at(line, NOW as f64, NOW)
+            } else {
+                filter.process_line(line, NOW)
+            };
             let want_match = exp["match"].as_bool().unwrap_or(false);
             let mut problem = None;
             match (&out, want_match) {
@@ -131,6 +195,6 @@ fn replay_fail2ban_samples() {
         println!("FAIL {f}");
     }
     println!("failure count: {}", st.failures.len());
-    let min: f64 = std::env::var("OXGUARD_MIN_PARITY").ok().and_then(|v| v.parse().ok()).unwrap_or(80.0);
+    let min: f64 = std::env::var("OXGUARD_MIN_PARITY").ok().and_then(|v| v.parse().ok()).unwrap_or(99.0);
     assert!(pct >= min, "parity {pct:.1}% below required {min}%");
 }
