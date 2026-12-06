@@ -2,6 +2,11 @@
 
 # oxguard
 
+[![CI](https://github.com/pierrejochem/oxguard/actions/workflows/ci.yml/badge.svg)](https://github.com/pierrejochem/oxguard/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/pierrejochem/oxguard)](https://github.com/pierrejochem/oxguard/releases)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
+
+
 **Block the brute force. See it happen.**
 
 oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-in management dashboard.
@@ -10,7 +15,18 @@ the same firewall actions, and serves a dashboard for metrics and configuration 
 
 > Status: first milestone. See [Status and limits](#status-and-limits) for what is ported and what is not.
 
-## Quick start
+## Install
+
+Packages for amd64 and arm64 (deb, rpm, Arch) are on the [releases page](https://github.com/pierrejochem/oxguard/releases). The [install guide](https://pierrejochem.github.io/oxguard/install.html) covers each distribution, first start and the API token.
+
+```sh
+sudo apt install ./oxguard_0.1.0-1_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./oxguard-0.1.0-1.x86_64.rpm     # Fedora, RHEL
+sudo pacman -U ./oxguard-0.1.0-1-x86_64.pkg.tar.zst  # Arch
+sudo systemctl enable --now oxguard
+```
+
+## Quick start (from source)
 
 ```sh
 cargo build --release
