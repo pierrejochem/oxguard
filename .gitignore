@@ -12,7 +12,8 @@
 
 # local config overrides written by the dashboard or by hand
 /config/*.local
-/config/*.d/
+/config/jail.d/
+/config/fail2ban.d/
 /config/filter.d/*.local
 /config/action.d/*.local
 
