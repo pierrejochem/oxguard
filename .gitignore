@@ -30,3 +30,6 @@ pgo-data/
 .DS_Store
 /graphify-out/
 /.openidea/
+
+# local notes
+/docs/

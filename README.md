@@ -8,7 +8,7 @@ oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-
 It reads fail2ban's own `jail.conf`, `filter.d/` and `action.d/` files, watches logs, bans offenders with
 the same firewall actions, and serves a dashboard for metrics and configuration from the same binary.
 
-> Status: first milestone. See [docs/MIGRATION.md](docs/MIGRATION.md) for what is ported and what is not.
+> Status: first milestone. See [Status and limits](#status-and-limits) for what is ported and what is not.
 
 ## Quick start
 
@@ -61,6 +61,16 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 
 Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 (`crates/oxguard-core/tests/samples.rs`). Currently all 1367 annotated lines agree (100%).
+
+## Status and limits
+
+- Ported: config layering and interpolation, filters (single and multi-line), date detection, ban logic, actions, polling and journal backends, Turso storage.
+- `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` and `ignoreip` read from files are not evaluated; DNS names in `ignoreip` are not resolved.
+- No `fail2ban-client` socket protocol; use the HTTP API. `[Init?...]` sections other than `family` are not implemented.
+- `actioncheck`, `actionflush`, `actionreload` and `norestored` are not run.
+- Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. On the 300k-line sshd benchmark oxguard takes 10.7 s with fat LTO and PGO, against 20.8 s for fail2ban-regex.
+- A reload restarts running jails: firewall rules are flushed and bans restored from the database.
+- The journal backend shells out to `journalctl -o short-iso`.
 
 ## Layout
 
