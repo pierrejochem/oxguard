@@ -19,7 +19,7 @@ jobs:
           - { os: ubuntu-latest, arch: amd64, rpm_arch: x86_64 }
           - { os: ubuntu-24.04-arm, arch: arm64, rpm_arch: aarch64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Version
@@ -60,7 +60,7 @@ jobs:
             "$tmp/usr/bin/oxguard" --version
             "$tmp/usr/bin/oxguard" -c "$tmp/etc/oxguard" check
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.arch }}
           path: dist/*
@@ -75,14 +75,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: packages-*
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*
       - name: Release
