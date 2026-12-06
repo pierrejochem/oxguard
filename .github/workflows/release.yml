@@ -49,7 +49,17 @@ jobs:
           deb=$(ls dist/*.deb); rpm=$(ls dist/*.rpm); pkg=$(ls dist/*.pkg.tar.zst)
           docker run --rm -v "$PWD/dist:/dist:ro" debian:stable-slim sh -c 'apt-get update -qq && apt-get install -y -qq /dist/'"$(basename "$deb")"' && oxguard --version && oxguard -c /etc/oxguard check'
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c 'dnf install -y -q /dist/'"$(basename "$rpm")"' && oxguard --version && oxguard -c /etc/oxguard check'
-          docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest sh -c 'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /dist/'"$(basename "$pkg")"' && oxguard --version && oxguard -c /etc/oxguard check'
+          if [ "${{ matrix.arch }}" = amd64 ]; then
+            docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest sh -c 'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /dist/'"$(basename "$pkg")"' && oxguard --version && oxguard -c /etc/oxguard check'
+          else
+            # the official Arch image has no arm64 build: check the package contents and run the binary from it
+            sudo apt-get install -y -qq libarchive-tools zstd >/dev/null
+            tmp=$(mktemp -d)
+            bsdtar -xf "$pkg" -C "$tmp"
+            grep -q '^arch = aarch64' "$tmp/.PKGINFO"
+            "$tmp/usr/bin/oxguard" --version
+            "$tmp/usr/bin/oxguard" -c "$tmp/etc/oxguard" check
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.arch }}
