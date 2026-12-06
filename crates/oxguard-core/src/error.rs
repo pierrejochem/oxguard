@@ -51,7 +51,10 @@ pub enum Error {
 impl Error {
     /// Build an [`Error::Io`] with its path.
     pub fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Error::Io { path: path.into(), source }
+        Error::Io {
+            path: path.into(),
+            source,
+        }
     }
     /// Shorthand for [`Error::Config`].
     pub fn config(msg: impl Into<String>) -> Self {

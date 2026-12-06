@@ -83,8 +83,14 @@ pub struct FilterDef {
 }
 
 fn lines_of(v: Option<&String>) -> Vec<String> {
-    v.map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
-        .unwrap_or_default()
+    v.map(|s| {
+        s.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 impl FilterDef {
@@ -94,22 +100,39 @@ impl FilterDef {
         params.extend(extra.clone());
         let ini = cfg.read_layered("filter.d", &name)?;
         if !ini.has_section("Definition") {
-            return Err(Error::NotFound { kind: "filter", name });
+            return Err(Error::NotFound {
+                kind: "filter",
+                name,
+            });
         }
         // `[Init]` values live beside `[Definition]` for interpolation and tags;
         // jail-supplied parameters override both.
         let mut combined = ini.clone();
         if let Some(init) = ini.sections.get("Init").cloned() {
-            combined.sections.entry("Definition".into()).or_default().extend(init);
+            combined
+                .sections
+                .entry("Definition".into())
+                .or_default()
+                .extend(init);
         }
         combined.defaults.extend(params.clone());
         let mut merged2 = combined.resolved_cross("Definition", &params)?;
         merged2.extend(params.clone());
         let mut tags = merged2.clone();
-        for k in ["failregex", "ignoreregex", "prefregex", "datepattern", "journalmatch"] {
+        for k in [
+            "failregex",
+            "ignoreregex",
+            "prefregex",
+            "datepattern",
+            "journalmatch",
+        ] {
             tags.remove(k);
         }
-        let mut def = FilterDef { name, options: merged2.clone(), ..Default::default() };
+        let mut def = FilterDef {
+            name,
+            options: merged2.clone(),
+            ..Default::default()
+        };
         let sub = |v: &String| substitute_tags(v, &tags);
         if let Some(v) = merged2.get("prefregex").filter(|v| !v.trim().is_empty()) {
             let p = sub(v)?.trim().to_string();
@@ -131,7 +154,10 @@ impl FilterDef {
             .and_then(|v| substitute_tags(v, &tags).ok())
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1);
-        def.journalmatch = merged2.get("journalmatch").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        def.journalmatch = merged2
+            .get("journalmatch")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         Ok(def)
     }
 }
@@ -189,7 +215,18 @@ impl Filter {
             Some(p) => DateDetector::with_pattern(p)?,
             None => DateDetector::with_defaults(),
         };
-        Ok(Filter { def, pref, fail, ignore, dates, use_dns, multiline: ml, buffer: Vec::new(), mlf: HashMap::new(), last_date: None })
+        Ok(Filter {
+            def,
+            pref,
+            fail,
+            ignore,
+            dates,
+            use_dns,
+            multiline: ml,
+            buffer: Vec::new(),
+            mlf: HashMap::new(),
+            last_date: None,
+        })
     }
 
     /// Build directly from regex strings (used by the dashboard's filter tester).
@@ -210,7 +247,15 @@ impl Filter {
         datepattern: Option<String>,
         maxlines: usize,
     ) -> Result<Filter> {
-        let def = FilterDef { name: "adhoc".into(), prefregex, failregex, ignoreregex, datepattern, maxlines: maxlines.max(1), ..Default::default() };
+        let def = FilterDef {
+            name: "adhoc".into(),
+            prefregex,
+            failregex,
+            ignoreregex,
+            datepattern,
+            maxlines: maxlines.max(1),
+            ..Default::default()
+        };
         Filter::compile(def, UseDns::Warn)
     }
 
@@ -236,7 +281,11 @@ impl Filter {
 
     fn process(&mut self, line: &str, now: i64, fixed: Option<f64>) -> Outcome {
         let line = line.trim_end_matches(['\r', '\n']);
-        let detected = if fixed.is_some() { None } else { self.dates.detect(line, now) };
+        let detected = if fixed.is_some() {
+            None
+        } else {
+            self.dates.detect(line, now)
+        };
         let (stripped, time) = match detected {
             Some(m) => {
                 let mut s = String::with_capacity(line.len());
@@ -247,7 +296,12 @@ impl Filter {
             }
             // like fail2ban: a line without a date takes the previous one's, if that is recent
             None if fixed.is_some() => (line.to_string(), fixed.unwrap_or(now as f64)),
-            None => (line.to_string(), self.last_date.filter(|d| *d > (now - 60) as f64).unwrap_or(now as f64)),
+            None => (
+                line.to_string(),
+                self.last_date
+                    .filter(|d| *d > (now - 60) as f64)
+                    .unwrap_or(now as f64),
+            ),
         };
 
         if self.multiline {
@@ -263,12 +317,17 @@ impl Filter {
         let mut cur = self.buffer.clone();
         let mut buf = self.join(&cur);
         // `ignoreregex` pre-check when there are few of them (as fail2ban does)
-        if !self.ignore.is_empty() && self.ignore.len() + 2 < self.fail.len() && self.ignore.iter().any(|g| g.search(&buf).is_some()) {
+        if !self.ignore.is_empty()
+            && self.ignore.len() + 2 < self.fail.len()
+            && self.ignore.iter().any(|g| g.search(&buf).is_some())
+        {
             return Outcome::Ignored;
         }
         let mut pre: BTreeMap<String, String> = BTreeMap::new();
         if let Some(p) = &self.pref {
-            let Some(h) = p.search(&buf) else { return Outcome::NoMatch };
+            let Some(h) = p.search(&buf) else {
+                return Outcome::NoMatch;
+            };
             pre = h.groups;
             if let Some(content) = pre.remove("content").filter(|c| !c.is_empty()) {
                 self.buffer = vec![content.clone()];
@@ -277,7 +336,9 @@ impl Filter {
             }
         }
         for i in 0..self.fail.len() {
-            let Some(hit) = self.fail[i].search(&buf) else { continue };
+            let Some(hit) = self.fail[i].search(&buf) else {
+                continue;
+            };
             let (matched, unmatched) = split_lines(&buf, &cur, hit.start, hit.end, self.multiline);
             if !self.ignore.is_empty() {
                 let mbuf = self.join(&matched);
@@ -287,7 +348,10 @@ impl Filter {
                 }
             }
             self.buffer = unmatched;
-            let mut fail = Fail { g: pre.clone(), ..Default::default() };
+            let mut fail = Fail {
+                g: pre.clone(),
+                ..Default::default()
+            };
             for (k, v) in hit.groups {
                 fail.g.insert(k, v);
             }
@@ -316,7 +380,11 @@ impl Filter {
                 ip,
                 time,
                 groups: fail.g.clone(),
-                line: if fail.matches.is_empty() { stripped } else { fail.matches.join("\n") },
+                line: if fail.matches.is_empty() {
+                    stripped
+                } else {
+                    fail.matches.join("\n")
+                },
                 nofail: false,
             };
             if let Some(m) = &mlfid {
@@ -334,7 +402,12 @@ impl Filter {
         if self.mlf.len() >= MLF_MAX && !self.mlf.contains_key(id) {
             self.mlf.retain(|_, (exp, _)| *exp > now);
             if self.mlf.len() >= MLF_MAX {
-                if let Some(oldest) = self.mlf.iter().min_by_key(|(_, (e, _))| *e).map(|(k, _)| k.clone()) {
+                if let Some(oldest) = self
+                    .mlf
+                    .iter()
+                    .min_by_key(|(_, (e, _))| *e)
+                    .map(|(k, _)| k.clone())
+                {
                     self.mlf.remove(&oldest);
                 }
             }
@@ -343,7 +416,14 @@ impl Filter {
     }
 
     /// Port of fail2ban's `_mergeFailure`: combine a line's data with what its `mlfid` already collected.
-    fn merge_failure(&mut self, mlfid: &str, mut fail: Fail, matched: &[String], now: i64, forget: &mut bool) -> Fail {
+    fn merge_failure(
+        &mut self,
+        mlfid: &str,
+        mut fail: Fail,
+        matched: &[String],
+        now: i64,
+        forget: &mut bool,
+    ) -> Fail {
         let cached = match self.mlf.get(mlfid) {
             Some((exp, f)) if *exp > now => Some(f.clone()),
             _ => None,
@@ -436,12 +516,21 @@ impl Filter {
 }
 
 /// Split buffer lines into those a match touched and the rest.
-fn split_lines(buf: &str, lines: &[String], start: usize, end: usize, multiline: bool) -> (Vec<String>, Vec<String>) {
+fn split_lines(
+    buf: &str,
+    lines: &[String],
+    start: usize,
+    end: usize,
+    multiline: bool,
+) -> (Vec<String>, Vec<String>) {
     if !multiline || lines.len() <= 1 {
         return (lines.to_vec(), vec![]);
     }
     let first = buf[..start].matches('\n').count();
-    let line_end = buf[end.saturating_sub(1)..].find('\n').map(|p| end.saturating_sub(1) + p + 1).unwrap_or(buf.len());
+    let line_end = buf[end.saturating_sub(1)..]
+        .find('\n')
+        .map(|p| end.saturating_sub(1) + p + 1)
+        .unwrap_or(buf.len());
     let last = buf[..line_end].matches('\n').count();
     let last = last.min(lines.len());
     let first = first.min(last);
@@ -470,7 +559,10 @@ mod tests {
             None,
         )
         .unwrap();
-        let out = f.process_line("Jan 23 21:59:59 Failed password for root from 192.0.2.5", 1_700_000_000);
+        let out = f.process_line(
+            "Jan 23 21:59:59 Failed password for root from 192.0.2.5",
+            1_700_000_000,
+        );
         match out {
             Outcome::Failure(x) => {
                 assert_eq!(x.id, "192.0.2.5");
@@ -479,7 +571,10 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(f.process_line("nothing here", 1), Outcome::NoMatch);
-        assert_eq!(f.process_line("Failed x for ignoreme from 192.0.2.5", 1), Outcome::Ignored);
+        assert_eq!(
+            f.process_line("Failed x for ignoreme from 192.0.2.5", 1),
+            Outcome::Ignored
+        );
     }
 
     #[test]
@@ -491,7 +586,13 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(matches!(f.process_line("sshd[12]: bad login from 192.0.2.9", 1), Outcome::Failure(_)));
-        assert_eq!(f.process_line("cron[12]: bad login from 192.0.2.9", 1), Outcome::NoMatch);
+        assert!(matches!(
+            f.process_line("sshd[12]: bad login from 192.0.2.9", 1),
+            Outcome::Failure(_)
+        ));
+        assert_eq!(
+            f.process_line("cron[12]: bad login from 192.0.2.9", 1),
+            Outcome::NoMatch
+        );
     }
 }

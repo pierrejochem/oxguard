@@ -60,7 +60,9 @@ pub fn resolve_tags(regex: &str, use_dns: bool) -> String {
             }
             if j > name_start && j < b.len() && b[j] == b'>' {
                 let tag = &regex[i + 1..j];
-                if let Some(rep) = replace_tag(tag, self_closed, use_dns, &mut open, &mut skip_lines) {
+                if let Some(rep) =
+                    replace_tag(tag, self_closed, use_dns, &mut open, &mut skip_lines)
+                {
                     out.push_str(&rep);
                     i = j + 1;
                     continue;
@@ -104,7 +106,9 @@ fn replace_tag(
     };
     let upper = name.strip_prefix("F-")?;
     if upper.is_empty()
-        || !upper.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        || !upper
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-')
     {
         return None;
     }
@@ -242,7 +246,10 @@ impl FailRegex {
     /// Compile; with `multiline` the regex runs over a `\n`-joined buffer and `^`/`$` match at line edges.
     pub fn with_multiline(raw: &str, use_dns: bool, multiline: bool) -> Result<FailRegex> {
         if raw.trim().is_empty() {
-            return Err(Error::Invalid { what: "regex", detail: "empty expression".into() });
+            return Err(Error::Invalid {
+                what: "regex",
+                detail: "empty expression".into(),
+            });
         }
         let mut resolved = pythonic_to_rust(&resolve_tags(raw, use_dns));
         if multiline {
@@ -251,7 +258,10 @@ impl FailRegex {
         let re = fancy_regex::RegexBuilder::new(&resolved)
             .backtrack_limit(2_000_000)
             .build()
-            .map_err(|e| Error::Regex { regex: resolved.clone(), reason: e.to_string() })?;
+            .map_err(|e| Error::Regex {
+                regex: resolved.clone(),
+                reason: e.to_string(),
+            })?;
         let names: Vec<String> = re.capture_names().flatten().map(str::to_string).collect();
         let mut alt: Vec<(String, String)> = names
             .iter()
@@ -259,14 +269,24 @@ impl FailRegex {
             .map(|n| {
                 let base = n.trim_start_matches("alt_");
                 let base = match base.rfind('_') {
-                    Some(p) if base[p + 1..].chars().all(|c| c.is_ascii_digit()) && p + 1 < base.len() => &base[..p],
+                    Some(p)
+                        if base[p + 1..].chars().all(|c| c.is_ascii_digit())
+                            && p + 1 < base.len() =>
+                    {
+                        &base[..p]
+                    }
                     _ => base,
                 };
                 (n.clone(), map_tag(&base.to_ascii_uppercase()))
             })
             .collect();
         alt.sort();
-        Ok(FailRegex { re, source: raw.to_string(), names, alt })
+        Ok(FailRegex {
+            re,
+            source: raw.to_string(),
+            names,
+            alt,
+        })
     }
 
     /// The expression as written in the filter file.
@@ -291,7 +311,11 @@ impl FailRegex {
             }
         }
         let m = caps.get(0)?;
-        Some(Hit { groups, start: m.start(), end: m.end() })
+        Some(Hit {
+            groups,
+            start: m.start(),
+            end: m.end(),
+        })
     }
 }
 
@@ -312,7 +336,11 @@ mod tests {
 
     #[test]
     fn host_tag_ipv4() {
-        let r = FailRegex::new(r"^Failed password for <F-USER>\S+</F-USER> from <HOST>$", true).unwrap();
+        let r = FailRegex::new(
+            r"^Failed password for <F-USER>\S+</F-USER> from <HOST>$",
+            true,
+        )
+        .unwrap();
         let h = r.search("Failed password for root from 192.0.2.7").unwrap();
         assert_eq!(h.groups["ip4"], "192.0.2.7");
         assert_eq!(h.groups["user"], "root");
@@ -321,8 +349,14 @@ mod tests {
     #[test]
     fn host_tag_dns_and_ipv6() {
         let r = FailRegex::new(r"from <HOST>$", true).unwrap();
-        assert_eq!(r.search("from bad.example.org").unwrap().groups["dns"], "bad.example.org");
-        assert_eq!(r.search("from 2001:db8::1").unwrap().groups["ip6"], "2001:db8::1");
+        assert_eq!(
+            r.search("from bad.example.org").unwrap().groups["dns"],
+            "bad.example.org"
+        );
+        assert_eq!(
+            r.search("from 2001:db8::1").unwrap().groups["ip6"],
+            "2001:db8::1"
+        );
     }
 
     #[test]

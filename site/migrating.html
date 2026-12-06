@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrate from fail2ban to oxguard: steps and differences</title>
+<meta name="description" content="Switch from fail2ban to oxguard: reuse /etc/fail2ban, know the differences (no fail2ban-client, own database), then stop, check and start.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/migrating.html">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Migrate from fail2ban to oxguard: steps and differences">
+<meta property="og:description" content="Switch from fail2ban to oxguard: reuse /etc/fail2ban, know the differences (no fail2ban-client, own database), then stop, check and start.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/migrating.html">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Migrate from fail2ban to oxguard: steps and differences">
+<meta name="twitter:description" content="Switch from fail2ban to oxguard: reuse /etc/fail2ban, know the differences (no fail2ban-client, own database), then stop, check and start.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "BreadcrumbList",
+ "itemListElement": [
+  {
+   "@type": "ListItem",
+   "position": 1,
+   "name": "oxguard",
+   "item": "https://pierrejochem.github.io/oxguard/"
+  },
+  {
+   "@type": "ListItem",
+   "position": 2,
+   "name": "Migrating",
+   "item": "https://pierrejochem.github.io/oxguard/migrating.html"
+  }
+ ]
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html">Home</a></li><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html" aria-current="page">Migrating</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="index.html">oxguard</a></li><li><span aria-current="page">Migrating</span></li></ol></nav>
+<header class="page-head"><h1>Migrate from fail2ban to oxguard</h1><p class="lead">oxguard reads fail2ban's jail, filter and action files. Most setups switch in four steps.</p></header>
+<h2 id="two-ways">Two ways to start</h2>
+<p class="prose">oxguard reads fail2ban's configuration, so you can either use your files in place or copy them.</p>
+<ul class="prose">
+<li><strong>Use in place.</strong> Point <code>-c</code> at <code>/etc/fail2ban</code>. Nothing is copied, but oxguard writes its own files there when you edit config in the dashboard (<code>jail.d/&lt;name&gt;.local</code>, <code>fail2ban.d/oxguard.local</code>).</li>
+<li><strong>Copy.</strong> Copy <code>/etc/fail2ban</code> to <code>/etc/oxguard</code> and keep fail2ban's directory untouched. This is what the packages assume.</li>
+</ul>
+<div class="codeblock has-cap"><div class="cap">Copy your configuration</div><pre tabindex="0"><code>sudo cp -a /etc/fail2ban/. /etc/oxguard/
+</code></pre></div>
+
+<h2 id="differences">Differences from fail2ban</h2>
+<div class="table-wrap" role="region" aria-label="Differences between fail2ban and oxguard" tabindex="0"><table class="table"><thead><tr><th scope="col">Area</th><th scope="col">What is different</th></tr></thead><tbody><tr><td>Control interface</td><td>There is no <code>fail2ban-client</code> socket. Use the dashboard, the <a href="dashboard.html#api">HTTP API</a> or the <code>oxguard</code> command.</td></tr><tr><td>Database</td><td>oxguard uses its own database file. Do not share fail2ban's SQLite file. Set <code>dbfile</code> in <code>fail2ban.local</code> to <code>/var/lib/oxguard/oxguard.db</code>.</td></tr><tr><td>ignoreip</td><td><code>ignoreself</code> is not evaluated. <code>ignoreip</code> entries read from files are not evaluated, and DNS names are not resolved. CIDR networks and plain addresses work.</td></tr><tr><td>ignorecommand</td><td>Runs through <code>sh -c</code> with <code>&lt;ip&gt;</code> substituted. Exit status 0 ignores the address. Results are cached for 60 seconds.</td></tr><tr><td>Actions</td><td><code>actioncheck</code>, <code>actionflush</code>, <code>actionreload</code> and <code>norestored</code> are not run. <code>[Init?...]</code> sections other than <code>family</code> are not implemented.</td></tr><tr><td>Backends</td><td>Polling for files and the systemd journal (through <code>journalctl -f</code>). pyinotify and gamin are not available yet.</td></tr><tr><td>Reload</td><td>A reload restarts running jails: firewall rules are flushed and bans are restored from the database.</td></tr><tr><td>Regex engine</td><td>Runs on <code>fancy-regex</code> with a backtracking limit of 2 million. Stock filters pass fail2ban's own sample-log tests with 100% agreement.</td></tr></tbody></table></div>
+
+<h2 id="steps">Steps to switch</h2>
+<p class="prose">Test first. You can run <code>check</code> and <code>regex</code> while fail2ban is still running, because they only read files.</p>
+<h3>1. Check that your configuration loads</h3>
+<div class="codeblock"><pre tabindex="0"><code>oxguard -c /etc/oxguard check
+oxguard -c /etc/oxguard regex sshd /var/log/auth.log
+</code></pre></div>
+<h3>2. Stop fail2ban</h3>
+<p class="prose">Run only one of the two at a time. Both would add and remove the same firewall rules.</p>
+<div class="codeblock"><pre tabindex="0"><code>sudo systemctl stop fail2ban
+sudo systemctl disable fail2ban
+</code></pre></div>
+<h3>3. Run check again, then start oxguard</h3>
+<div class="codeblock"><pre tabindex="0"><code>sudo oxguard -c /etc/oxguard check
+sudo systemctl enable --now oxguard
+</code></pre></div>
+<h3>4. Verify</h3>
+<p class="prose">Open the dashboard at <code>http://127.0.0.1:8710</code> and confirm that your jails are running. If you want a rehearsal first, run <code>sudo oxguard -c /etc/oxguard run --dry-run</code> before enabling the service.</p>
+<div class="alert alert-info"><p>oxguard does not import fail2ban's bans. Stopping fail2ban normally removes its firewall rules, so addresses that were banned can try again until oxguard bans them.</p></div>
+<p class="prose">Need packages? See <a href="install.html">install oxguard</a>.</p>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

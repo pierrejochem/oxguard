@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxguard: fail2ban alternative in Rust with a dashboard</title>
+<meta name="description" content="oxguard is a fail2ban alternative in Rust. It reads your existing jail.conf and filters, adds a built-in dashboard and Prometheus metrics.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="website">
+<meta property="og:title" content="oxguard: fail2ban alternative in Rust with a dashboard">
+<meta property="og:description" content="oxguard is a fail2ban alternative in Rust. It reads your existing jail.conf and filters, adds a built-in dashboard and Prometheus metrics.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="oxguard: fail2ban alternative in Rust with a dashboard">
+<meta name="twitter:description" content="oxguard is a fail2ban alternative in Rust. It reads your existing jail.conf and filters, adds a built-in dashboard and Prometheus metrics.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "oxguard",
+ "description": "oxguard is fail2ban rewritten in Rust, with a built-in dashboard. It reads existing fail2ban jail, filter and action files, bans offending IP addresses and exposes Prometheus metrics.",
+ "url": "https://pierrejochem.github.io/oxguard/",
+ "image": "https://pierrejochem.github.io/oxguard/img/og-image.png",
+ "applicationCategory": "SecurityApplication",
+ "operatingSystem": "Linux",
+ "softwareVersion": "0.1.0",
+ "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+ "codeRepository": "https://github.com/pierrejochem/oxguard",
+ "downloadUrl": "https://github.com/pierrejochem/oxguard/releases",
+ "programmingLanguage": "Rust",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ }
+}</script><script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "WebSite",
+ "name": "oxguard",
+ "url": "https://pierrejochem.github.io/oxguard/"
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html" aria-current="page">Home</a></li><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+
+
+<section class="hero">
+<p class="eyebrow">Block the brute force. See it happen.</p>
+<h1>A fail2ban alternative written in Rust</h1>
+<p class="lead">oxguard is fail2ban in Rust with a built-in dashboard. It reads your existing <code>jail.conf</code>, <code>filter.d</code> and <code>action.d</code> files, watches your logs, and bans offenders with the same firewall actions. Brute force protection for Linux that you can actually see.</p>
+<div class="btn-row">
+<a class="btn btn-primary" href="install.html">Install oxguard</a>
+<a class="btn" href="https://github.com/pierrejochem/oxguard/releases">Download a release</a>
+<a class="btn" href="https://github.com/pierrejochem/oxguard">View on GitHub</a>
+</div>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/overview-light.webp"><img src="img/overview-dark.webp" width="1440" height="900" alt="oxguard dashboard overview: tiles for active jails, current bans and failures, a failures and bans chart, a table of top offenders and a live event feed" fetchpriority="high" decoding="async"></picture><figcaption>The oxguard Overview view. Screenshot with demo data.</figcaption></figure>
+</section>
+
+<section aria-labelledby="numbers">
+<h2 id="numbers">Measured, not promised</h2>
+<ul class="stats">
+<li class="stat"><span class="stat-value">100%</span><span class="stat-label">agreement with fail2ban's own sample logs (1367 annotated lines)</span></li>
+<li class="stat"><span class="stat-value">1.9x</span><span class="stat-label">faster than fail2ban-regex on a 300k-line sshd benchmark (10.7 s against 20.8 s)</span></li>
+<li class="stat"><span class="stat-value">~50 MB</span><span class="stat-label">memory when idle</span></li>
+<li class="stat"><span class="stat-value">0</span><span class="stat-label">unsafe blocks: <code>#![forbid(unsafe_code)]</code></span></li>
+</ul>
+<p class="muted">The benchmark uses fat LTO and PGO builds. Parity is checked by replaying fail2ban's <code>failJSON</code> sample logs in the test suite.</p>
+</section>
+
+<section aria-labelledby="why">
+<h2 id="why">Why oxguard</h2>
+<p class="prose">fail2ban has protected servers for twenty years. oxguard keeps that model of jails, filters and actions and gives it a memory-safe engine and a management UI in one binary. If you are looking for a fail2ban alternative that does not make you rewrite your configuration, start here.</p>
+<ul class="grid">
+<li class="card"><h3>Reads your fail2ban config</h3><p>Layered <code>.conf</code>, <code>.local</code> and <code>.d/</code> files, <code>[INCLUDES]</code>, <code>%(x)s</code> interpolation and <code>&lt;tags&gt;</code> all work. Point <code>-c</code> at <code>/etc/fail2ban</code> and run <code>check</code>.</p></li>
+<li class="card"><h3>A fail2ban dashboard built in</h3><p>Overview, jails, bans, a filter tester and a config editor, served from the same binary. Plain HTML, CSS and ES modules. No build step, no network needed.</p></li>
+<li class="card"><h3>fail2ban in Rust</h3><p>Single and multi-line filters, date detection, ban time increment, permanent bans, polling and systemd journal backends, and actions run with <code>sh -c</code>.</p></li>
+<li class="card"><h3>Prometheus metrics</h3><p>A <code>/metrics</code> endpoint in Prometheus text format, a JSON API under <code>/api/v1</code>, and an SSE live event stream.</p></li>
+<li class="card"><h3>Safe by default</h3><p>The API binds to 127.0.0.1, every call needs a bearer token, and action commands only receive validated IP addresses.</p></li>
+<li class="card"><h3>Light on resources</h3><p>About 50 MB at idle. Runs as a normal systemd service and keeps history in an embedded SQLite-compatible database.</p></li>
+</ul>
+</section>
+
+<section aria-labelledby="quick">
+<h2 id="quick">Install oxguard in a minute</h2>
+<p class="prose">Grab a package from the <a href="https://github.com/pierrejochem/oxguard/releases">releases page</a>. The full <a href="install.html">install guide</a> covers Debian, Ubuntu, Fedora, RHEL, Arch and building from source.</p>
+<div class="codeblock has-cap"><div class="cap">Debian and Ubuntu</div><pre tabindex="0"><code>sudo apt install ./oxguard_&lt;version&gt;-1_amd64.deb
+oxguard -c /etc/oxguard check
+sudo systemctl enable --now oxguard
+</code></pre></div>
+<p class="prose">Then open <code>http://127.0.0.1:8710</code> and paste the token from <code>/var/lib/oxguard/token</code> under Settings.</p>
+</section>
+
+<section aria-labelledby="status">
+<h2 id="status">Status</h2>
+<p class="prose">oxguard is at version 0.1.0, a first milestone. Config layering, filters, date detection, ban logic, actions, the polling and journal backends and storage are ported. Not yet there: pyinotify and gamin backends and the <code>fail2ban-client</code> socket. See <a href="migrating.html">migrating from fail2ban</a> for the full list of differences.</p>
+</section>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

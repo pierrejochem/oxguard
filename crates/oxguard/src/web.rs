@@ -65,7 +65,11 @@ async fn auth(State(app): State<App>, req: Request, next: Next) -> Response {
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
     if !ct_eq(given.as_bytes(), app.token.as_bytes()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "missing or wrong API token" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "missing or wrong API token" })),
+        )
+            .into_response();
     }
     next.run(req).await
 }
@@ -77,15 +81,27 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
     );
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     r
 }
 
 macro_rules! asset {
     ($path:literal, $mime:literal) => {
-        ([(header::CONTENT_TYPE, $mime), (header::CACHE_CONTROL, "no-cache")], include_str!($path))
+        (
+            [
+                (header::CONTENT_TYPE, $mime),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            include_str!($path),
+        )
     };
 }
 
@@ -113,20 +129,67 @@ pub fn router(app: App) -> Router {
         .route("/filters/test", post(filter_test))
         .layer(middleware::from_fn_with_state(app.clone(), auth));
     Router::new()
-        .route("/", get(|| async { asset!("../../../dashboard/ui/index.html", "text/html; charset=utf-8") }))
-        .route("/assets/tokens.css", get(|| async { asset!("../../../design-system/tokens.css", "text/css") }))
-        .route("/assets/components.css", get(|| async { asset!("../../../design-system/components.css", "text/css") }))
-        .route("/assets/app.css", get(|| async { asset!("../../../dashboard/ui/app.css", "text/css") }))
-        .route("/assets/app.js", get(|| async { asset!("../../../dashboard/ui/app.js", "text/javascript") }))
-        .route("/assets/api.js", get(|| async { asset!("../../../dashboard/ui/api.js", "text/javascript") }))
-        .route("/assets/ui.js", get(|| async { asset!("../../../dashboard/ui/ui.js", "text/javascript") }))
-        .route("/assets/views.js", get(|| async { asset!("../../../dashboard/ui/views.js", "text/javascript") }))
-        .route("/assets/views2.js", get(|| async { asset!("../../../dashboard/ui/views2.js", "text/javascript") }))
-        .route("/assets/mock.js", get(|| async { asset!("../../../dashboard/ui/mock.js", "text/javascript") }))
-        .route("/assets/logo.svg", get(|| async { asset!("../../../dashboard/ui/logo.svg", "image/svg+xml") }))
-        .route("/assets/logo-light.svg", get(|| async { asset!("../../../dashboard/ui/logo-light.svg", "image/svg+xml") }))
-        .route("/assets/favicon.svg", get(|| async { asset!("../../../dashboard/ui/favicon.svg", "image/svg+xml") }))
-        .route("/metrics", get(metrics).layer(middleware::from_fn_with_state(app.clone(), auth)))
+        .route(
+            "/",
+            get(|| async {
+                asset!(
+                    "../../../dashboard/ui/index.html",
+                    "text/html; charset=utf-8"
+                )
+            }),
+        )
+        .route(
+            "/assets/tokens.css",
+            get(|| async { asset!("../../../design-system/tokens.css", "text/css") }),
+        )
+        .route(
+            "/assets/components.css",
+            get(|| async { asset!("../../../design-system/components.css", "text/css") }),
+        )
+        .route(
+            "/assets/app.css",
+            get(|| async { asset!("../../../dashboard/ui/app.css", "text/css") }),
+        )
+        .route(
+            "/assets/app.js",
+            get(|| async { asset!("../../../dashboard/ui/app.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/api.js",
+            get(|| async { asset!("../../../dashboard/ui/api.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/ui.js",
+            get(|| async { asset!("../../../dashboard/ui/ui.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/views.js",
+            get(|| async { asset!("../../../dashboard/ui/views.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/views2.js",
+            get(|| async { asset!("../../../dashboard/ui/views2.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/mock.js",
+            get(|| async { asset!("../../../dashboard/ui/mock.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/logo.svg",
+            get(|| async { asset!("../../../dashboard/ui/logo.svg", "image/svg+xml") }),
+        )
+        .route(
+            "/assets/logo-light.svg",
+            get(|| async { asset!("../../../dashboard/ui/logo-light.svg", "image/svg+xml") }),
+        )
+        .route(
+            "/assets/favicon.svg",
+            get(|| async { asset!("../../../dashboard/ui/favicon.svg", "image/svg+xml") }),
+        )
+        .route(
+            "/metrics",
+            get(metrics).layer(middleware::from_fn_with_state(app.clone(), auth)),
+        )
         .nest("/api/v1", api)
         .layer(middleware::from_fn(security_headers))
         .with_state(app)
@@ -137,7 +200,13 @@ async fn status(State(a): State<App>) -> Json<Value> {
 }
 
 async fn jails(State(a): State<App>) -> Json<Value> {
-    Json(Value::Array(a.engine.jails().iter().map(|j| a.engine.jail_json(j, false)).collect()))
+    Json(Value::Array(
+        a.engine
+            .jails()
+            .iter()
+            .map(|j| a.engine.jail_json(j, false))
+            .collect(),
+    ))
 }
 
 async fn jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
@@ -151,7 +220,12 @@ struct IpBody {
 }
 
 fn parse_ip(s: &str) -> Result<IpAddr, ApiError> {
-    oxguard_core::net::parse_ip(s).ok_or_else(|| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("`{s}` is not an IP address")))
+    oxguard_core::net::parse_ip(s).ok_or_else(|| {
+        ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("`{s}` is not an IP address"),
+        )
+    })
 }
 
 async fn ban(State(a): State<App>, Path(n): Path<String>, Json(b): Json<IpBody>) -> ApiResult {
@@ -182,7 +256,11 @@ struct BansQ {
 }
 
 async fn bans(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
-    let v = a.engine.all_bans(q.q.as_deref().unwrap_or(""), q.jail.as_deref().unwrap_or(""), q.limit.unwrap_or(500).min(5000));
+    let v = a.engine.all_bans(
+        q.q.as_deref().unwrap_or(""),
+        q.jail.as_deref().unwrap_or(""),
+        q.limit.unwrap_or(500).min(5000),
+    );
     Json(serde_json::to_value(v).unwrap_or_default())
 }
 
@@ -193,7 +271,16 @@ struct WinQ {
 }
 
 async fn top(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
-    let r = a.engine.db().await.top(now(), q.window.unwrap_or(3600).clamp(60, 31_536_000), q.limit.unwrap_or(10).min(100)).await?;
+    let r = a
+        .engine
+        .db()
+        .await
+        .top(
+            now(),
+            q.window.unwrap_or(3600).clamp(60, 31_536_000),
+            q.limit.unwrap_or(10).min(100),
+        )
+        .await?;
     Ok(Json(serde_json::to_value(r).unwrap_or_default()))
 }
 
@@ -205,9 +292,13 @@ async fn timeseries(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
 }
 
 async fn events(State(a): State<App>) -> impl IntoResponse {
-    let stream = BroadcastStream::new(a.engine.subscribe()).filter_map(|e| e.ok()).map(|e| {
-        Ok::<_, std::convert::Infallible>(Sse::default().data(serde_json::to_string(&e).unwrap_or_default()))
-    });
+    let stream = BroadcastStream::new(a.engine.subscribe())
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            Ok::<_, std::convert::Infallible>(
+                Sse::default().data(serde_json::to_string(&e).unwrap_or_default()),
+            )
+        });
     SseResp::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -227,11 +318,18 @@ async fn config(State(a): State<App>) -> Json<Value> {
 }
 
 fn valid_name(n: &str) -> bool {
-    !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) && !n.starts_with('.')
+    !n.is_empty()
+        && n.len() <= 64
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && !n.starts_with('.')
 }
 
 fn valid_key(k: &str) -> bool {
-    !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '?' | '=' | '/'))
+    !k.is_empty()
+        && k.len() <= 64
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '?' | '=' | '/'))
 }
 
 #[derive(Deserialize)]
@@ -240,14 +338,28 @@ struct OptionsBody {
 }
 
 /// Check that `options` applied to jail `name` produce a loadable jail.
-fn check_jail(a: &App, name: &str, options: &BTreeMap<String, String>) -> Result<Vec<String>, ApiError> {
-    let mut o: Options = a.engine.jail(name).map(|j| j.cfg.options.clone()).unwrap_or_default();
+fn check_jail(
+    a: &App,
+    name: &str,
+    options: &BTreeMap<String, String>,
+) -> Result<Vec<String>, ApiError> {
+    let mut o: Options = a
+        .engine
+        .jail(name)
+        .map(|j| j.cfg.options.clone())
+        .unwrap_or_default();
     for (k, v) in options {
         if !valid_key(k) {
-            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("invalid option name `{k}`")));
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("invalid option name `{k}`"),
+            ));
         }
         if v.contains('\0') {
-            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("option `{k}` contains a NUL byte")));
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("option `{k}` contains a NUL byte"),
+            ));
         }
         o.insert(k.clone(), v.clone());
     }
@@ -265,16 +377,30 @@ fn check_jail(a: &App, name: &str, options: &BTreeMap<String, String>) -> Result
     Ok(warnings)
 }
 
-fn write_local(cfg: &ConfigDir, rel_dir: &str, file: &str, section: &str, options: &BTreeMap<String, String>) -> Result<String, ApiError> {
+fn write_local(
+    cfg: &ConfigDir,
+    rel_dir: &str,
+    file: &str,
+    section: &str,
+    options: &BTreeMap<String, String>,
+) -> Result<String, ApiError> {
     let dir = cfg.root.join(rel_dir);
     let path = dir.join(file);
-    let internal = |e: std::io::Error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display()));
+    let internal = |e: std::io::Error| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("{}: {e}", path.display()),
+        )
+    };
     std::fs::create_dir_all(&dir).map_err(internal)?;
     let mut ini = match std::fs::read_to_string(&path) {
         Ok(t) => Ini::parse(&t, &path.display().to_string())?,
         Err(_) => Ini::default(),
     };
-    ini.sections.entry(section.to_string()).or_default().extend(options.clone());
+    ini.sections
+        .entry(section.to_string())
+        .or_default()
+        .extend(options.clone());
     let mut out = String::from("# managed by the oxguard dashboard\n");
     for (name, opts) in &ini.sections {
         out.push_str(&format!("\n[{name}]\n"));
@@ -288,13 +414,26 @@ fn write_local(cfg: &ConfigDir, rel_dir: &str, file: &str, section: &str, option
     Ok(path.display().to_string())
 }
 
-async fn put_jail(State(a): State<App>, Path(n): Path<String>, Json(b): Json<OptionsBody>) -> ApiResult {
+async fn put_jail(
+    State(a): State<App>,
+    Path(n): Path<String>,
+    Json(b): Json<OptionsBody>,
+) -> ApiResult {
     if !valid_name(&n) {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid jail name".into(),
+        ));
     }
     a.engine.jail(&n)?;
     check_jail(&a, &n, &b.options)?;
-    let path = write_local(a.engine.config_dir(), "jail.d", &format!("{n}.local"), &n, &b.options)?;
+    let path = write_local(
+        a.engine.config_dir(),
+        "jail.d",
+        &format!("{n}.local"),
+        &n,
+        &b.options,
+    )?;
     Ok(Json(json!({ "ok": true, "path": path })))
 }
 
@@ -305,33 +444,67 @@ struct CreateBody {
 }
 
 async fn create_jail(State(a): State<App>, Json(b): Json<CreateBody>) -> ApiResult {
-    if !valid_name(&b.name) || b.name.eq_ignore_ascii_case("default") || b.name.eq_ignore_ascii_case("includes") {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+    if !valid_name(&b.name)
+        || b.name.eq_ignore_ascii_case("default")
+        || b.name.eq_ignore_ascii_case("includes")
+    {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid jail name".into(),
+        ));
     }
-    let exists = a.engine.config_dir().read_layered("", "jail").map(|i| i.has_section(&b.name)).unwrap_or(false);
+    let exists = a
+        .engine
+        .config_dir()
+        .read_layered("", "jail")
+        .map(|i| i.has_section(&b.name))
+        .unwrap_or(false);
     if exists || a.engine.jail(&b.name).is_ok() {
-        return Err(ApiError(StatusCode::CONFLICT, format!("jail `{}` already exists", b.name)));
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!("jail `{}` already exists", b.name),
+        ));
     }
     check_jail(&a, &b.name, &b.options)?;
-    let path = write_local(a.engine.config_dir(), "jail.d", &format!("{}.local", b.name), &b.name, &b.options)?;
+    let path = write_local(
+        a.engine.config_dir(),
+        "jail.d",
+        &format!("{}.local", b.name),
+        &b.name,
+        &b.options,
+    )?;
     Ok(Json(json!({ "ok": true, "path": path })))
 }
 
 async fn delete_jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
     if !valid_name(&n) {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid jail name".into()));
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid jail name".into(),
+        ));
     }
     let cfg = a.engine.config_dir();
-    let defined = cfg.read_layered("", "jail").map(|i| i.has_section(&n)).unwrap_or(false);
+    let defined = cfg
+        .read_layered("", "jail")
+        .map(|i| i.has_section(&n))
+        .unwrap_or(false);
     if !defined && a.engine.jail(&n).is_err() {
-        return Err(ApiError(StatusCode::NOT_FOUND, format!("jail `{n}` not found")));
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("jail `{n}` not found"),
+        ));
     }
     if a.engine.jail(&n).is_ok() {
         a.engine.stop_jail(&n).await?;
     }
     let file = cfg.root.join("jail.d").join(format!("{n}.local"));
     if file.exists() {
-        std::fs::remove_file(&file).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", file.display())))?;
+        std::fs::remove_file(&file).map_err(|e| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{}: {e}", file.display()),
+            )
+        })?;
     }
     // still defined in a stock file: disable instead of removing
     let still = cfg.read_layered("", "jail")?.has_section(&n);
@@ -348,13 +521,22 @@ async fn delete_jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
 async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResult {
     for (k, v) in &b.options {
         if !matches!(k.as_str(), "loglevel" | "dbpurgeage") {
-            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("unsupported global option `{k}`")));
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("unsupported global option `{k}`"),
+            ));
         }
         if k == "dbpurgeage" {
             oxguard_core::jail::parse_time_span(v)?;
         }
     }
-    let path = write_local(a.engine.config_dir(), "fail2ban.d", "oxguard.local", "Definition", &b.options)?;
+    let path = write_local(
+        a.engine.config_dir(),
+        "fail2ban.d",
+        "oxguard.local",
+        "Definition",
+        &b.options,
+    )?;
     Ok(Json(json!({ "ok": true, "path": path })))
 }
 
@@ -376,13 +558,19 @@ async fn reload(State(a): State<App>) -> ApiResult {
     if errors.is_empty() {
         Ok(ok())
     } else {
-        Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, errors.join("; ")))
+        Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            errors.join("; "),
+        ))
     }
 }
 
 async fn filter_get(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
     if !valid_name(&n) {
-        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "invalid filter name".into()));
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid filter name".into(),
+        ));
     }
     let d = FilterDef::load(a.engine.config_dir(), &n, &Options::new())?;
     Ok(Json(json!({
@@ -403,7 +591,10 @@ struct TestBody {
 
 async fn filter_test(State(a): State<App>, Json(b): Json<TestBody>) -> ApiResult {
     if b.lines.len() > 1000 || b.lines.iter().any(|l| l.len() > 16_384) {
-        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "at most 1000 lines of 16 KiB".into()));
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "at most 1000 lines of 16 KiB".into(),
+        ));
     }
     let cfg = a.engine.config_dir().clone();
     let res = tokio::task::spawn_blocking(move || -> oxguard_core::Result<Value> {
@@ -450,19 +641,48 @@ async fn metrics(State(a): State<App>) -> impl IntoResponse {
     let m = a.engine.metrics();
     let mut s = String::new();
     let mut counter = |name: &str, help: &str, v: u64| {
-        s.push_str(&format!("# HELP {name} {help}\n# TYPE {name} counter\n{name} {v}\n"));
+        s.push_str(&format!(
+            "# HELP {name} {help}\n# TYPE {name} counter\n{name} {v}\n"
+        ));
     };
-    counter("oxguard_lines_total", "Log lines read.", m.lines.load(Ordering::Relaxed));
-    counter("oxguard_failures_total", "Failures counted.", m.failures.load(Ordering::Relaxed));
-    counter("oxguard_bans_total", "Bans issued.", m.bans.load(Ordering::Relaxed));
-    counter("oxguard_unbans_total", "Bans lifted.", m.unbans.load(Ordering::Relaxed));
-    counter("oxguard_action_errors_total", "Failed ban actions.", m.action_errors.load(Ordering::Relaxed));
+    counter(
+        "oxguard_lines_total",
+        "Log lines read.",
+        m.lines.load(Ordering::Relaxed),
+    );
+    counter(
+        "oxguard_failures_total",
+        "Failures counted.",
+        m.failures.load(Ordering::Relaxed),
+    );
+    counter(
+        "oxguard_bans_total",
+        "Bans issued.",
+        m.bans.load(Ordering::Relaxed),
+    );
+    counter(
+        "oxguard_unbans_total",
+        "Bans lifted.",
+        m.unbans.load(Ordering::Relaxed),
+    );
+    counter(
+        "oxguard_action_errors_total",
+        "Failed ban actions.",
+        m.action_errors.load(Ordering::Relaxed),
+    );
     s.push_str("# HELP oxguard_jail_banned Currently banned addresses per jail.\n# TYPE oxguard_jail_banned gauge\n");
     for j in a.engine.jails() {
         let v = a.engine.jail_json(&j, false);
-        s.push_str(&format!("oxguard_jail_banned{{jail=\"{}\"}} {}\n", j.cfg.name.replace(['\\', '"', '\n'], "_"), v["currently_banned"]));
+        s.push_str(&format!(
+            "oxguard_jail_banned{{jail=\"{}\"}} {}\n",
+            j.cfg.name.replace(['\\', '"', '\n'], "_"),
+            v["currently_banned"]
+        ));
     }
-    s.push_str(&format!("# TYPE oxguard_uptime_seconds gauge\noxguard_uptime_seconds {}\n", a.engine.uptime()));
+    s.push_str(&format!(
+        "# TYPE oxguard_uptime_seconds gauge\noxguard_uptime_seconds {}\n",
+        a.engine.uptime()
+    ));
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], s)
 }
 

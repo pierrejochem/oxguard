@@ -1,0 +1,23 @@
+# oxguard
+
+> oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-in management dashboard. It reads existing fail2ban jail.conf, filter.d and action.d files, watches logs, bans offenders with the same firewall actions, and serves a dashboard, a JSON API and Prometheus /metrics from one binary. License: GPL-2.0-or-later. Version 0.1.0. Linux, amd64/x86_64 and arm64/aarch64.
+
+Key facts:
+- 100% agreement with fail2ban's own failJSON sample logs (1367 annotated lines).
+- 1.9x faster than fail2ban-regex on a 300k-line sshd benchmark (10.7 s against 20.8 s).
+- About 50 MB memory at idle.
+- Dashboard and API listen on http://127.0.0.1:8710 by default. API under /api/v1 with `Authorization: Bearer <token>`; token in /var/lib/oxguard/token.
+- No fail2ban-client socket; use the HTTP API. Not yet: pyinotify, gamin backends.
+
+## Documentation
+- [Overview](https://pierrejochem.github.io/oxguard/): what oxguard is and why
+- [Install](https://pierrejochem.github.io/oxguard/install.html): .deb, .rpm, Arch package, build from source, first start, FAQ
+- [Configuration](https://pierrejochem.github.io/oxguard/configuration.html): .conf/.local/.d layering, jails, ignoreip, ignorecommand, ban time increment, filters, actions
+- [Dashboard and API](https://pierrejochem.github.io/oxguard/dashboard.html): views and full HTTP API reference, Prometheus metrics
+- [Migrating from fail2ban](https://pierrejochem.github.io/oxguard/migrating.html): differences and switch steps
+- [Security](https://pierrejochem.github.io/oxguard/security.html): threat model and reporting
+
+## Project
+- [Source code](https://github.com/pierrejochem/oxguard)
+- [Releases and SHA256SUMS](https://github.com/pierrejochem/oxguard/releases)
+- [Security policy](https://github.com/pierrejochem/oxguard/security/policy)

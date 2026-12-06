@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install oxguard on Debian, Fedora, Arch or from source</title>
+<meta name="description" content="Install oxguard from a .deb, .rpm or pacman package, or build it with Cargo. Covers first start, the API token and config checks.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/install.html">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Install oxguard on Debian, Fedora, Arch or from source">
+<meta property="og:description" content="Install oxguard from a .deb, .rpm or pacman package, or build it with Cargo. Covers first start, the API token and config checks.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/install.html">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Install oxguard on Debian, Fedora, Arch or from source">
+<meta name="twitter:description" content="Install oxguard from a .deb, .rpm or pacman package, or build it with Cargo. Covers first start, the API token and config checks.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "BreadcrumbList",
+ "itemListElement": [
+  {
+   "@type": "ListItem",
+   "position": 1,
+   "name": "oxguard",
+   "item": "https://pierrejochem.github.io/oxguard/"
+  },
+  {
+   "@type": "ListItem",
+   "position": 2,
+   "name": "Install",
+   "item": "https://pierrejochem.github.io/oxguard/install.html"
+  }
+ ]
+}</script><script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "Is oxguard a drop-in replacement for fail2ban?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Mostly for the engine, not for the tooling around it. oxguard reads fail2ban's jail, filter and action files and uses the same firewall actions, so jails behave the same. It has no fail2ban-client socket: you manage it with the dashboard, the HTTP API and the oxguard command. Scripts that call fail2ban-client need to be changed. Stop fail2ban before you start oxguard so the two do not fight over the firewall."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does oxguard use my existing fail2ban configuration?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. Point it at your fail2ban directory with -c /etc/fail2ban, or copy that directory to /etc/oxguard. It understands .conf, .local and .d layering, includes and interpolation. Run oxguard -c /etc/oxguard check to see whether every jail, filter and action loads."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Where does oxguard store its data?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Configuration is in /etc/oxguard. Bans and history are kept in an embedded SQLite-compatible database at /var/lib/oxguard/oxguard.db, set by the dbfile option in fail2ban.local. The API token is in /var/lib/oxguard/token. Do not point oxguard at fail2ban's own database file."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How do I get the API token?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "oxguard creates a token on first start and writes it to /var/lib/oxguard/token with mode 0600. Read it with sudo cat /var/lib/oxguard/token and paste it under Settings in the dashboard. To choose your own, set the OXGUARD_TOKEN environment variable to at least 16 characters."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does oxguard need root?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "For normal operation, yes. The service runs as root because it reads protected logs and runs firewall commands. The packaged systemd unit limits the rest with NoNewPrivileges, ProtectHome and PrivateTmp. The check and regex commands only read files, and run --dry-run prints ban commands instead of executing them."
+   }
+  }
+ ]
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html">Home</a></li><li><a href="install.html" aria-current="page">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="index.html">oxguard</a></li><li><span aria-current="page">Install</span></li></ol></nav>
+<header class="page-head"><h1>Install oxguard</h1><p class="lead">Install oxguard from a release package for Debian, Ubuntu, Fedora, RHEL or Arch Linux, or build it from source with Cargo.</p></header>
+<nav aria-label="On this page" class="prose"><ul>
+<li><a href="#download">Download and verify</a></li><li><a href="#debian">Debian and Ubuntu</a></li><li><a href="#fedora">Fedora and RHEL</a></li><li><a href="#arch">Arch Linux</a></li><li><a href="#source">Build from source</a></li><li><a href="#first-start">First start</a></li><li><a href="#faq">FAQ</a></li></ul></nav>
+
+<h2 id="download">Download and verify</h2>
+<p class="prose">Packages for amd64/x86_64 and arm64/aarch64 are attached to each release on the <a href="https://github.com/pierrejochem/oxguard/releases">GitHub releases page</a>. Download the package for your system and the <code>SHA256SUMS</code> file into the same directory, then check it.</p>
+<div class="codeblock has-cap"><div class="cap">Verify the download</div><pre tabindex="0"><code>sha256sum --ignore-missing -c SHA256SUMS
+</code></pre></div>
+<p class="prose">The command prints <code>OK</code> for each file it finds. Do not install a package that fails the check. In the commands below, replace <code>&lt;version&gt;</code> with the release number, for example <code>0.1.0</code>.</p>
+
+<h2 id="debian">Install on Debian and Ubuntu</h2>
+<div class="codeblock has-cap"><div class="cap">amd64</div><pre tabindex="0"><code>sudo apt install ./oxguard_&lt;version&gt;-1_amd64.deb
+</code></pre></div>
+<div class="codeblock has-cap"><div class="cap">arm64</div><pre tabindex="0"><code>sudo apt install ./oxguard_&lt;version&gt;-1_arm64.deb
+</code></pre></div>
+
+<h2 id="fedora">Install on Fedora and RHEL</h2>
+<div class="codeblock has-cap"><div class="cap">x86_64</div><pre tabindex="0"><code>sudo dnf install ./oxguard-&lt;version&gt;-1.x86_64.rpm
+</code></pre></div>
+<div class="codeblock has-cap"><div class="cap">aarch64</div><pre tabindex="0"><code>sudo dnf install ./oxguard-&lt;version&gt;-1.aarch64.rpm
+</code></pre></div>
+
+<h2 id="arch">Install on Arch Linux</h2>
+<div class="codeblock has-cap"><div class="cap">x86_64</div><pre tabindex="0"><code>sudo pacman -U ./oxguard-&lt;version&gt;-1-x86_64.pkg.tar.zst
+</code></pre></div>
+<div class="codeblock has-cap"><div class="cap">aarch64</div><pre tabindex="0"><code>sudo pacman -U ./oxguard-&lt;version&gt;-1-aarch64.pkg.tar.zst
+</code></pre></div>
+
+<h2 id="source">Build from source</h2>
+<p class="prose">You need Rust 1.80 or newer. The build produces <code>target/release/oxguard</code>.</p>
+<div class="codeblock"><pre tabindex="0"><code>git clone https://github.com/pierrejochem/oxguard.git
+cd oxguard
+cargo build --release --locked
+</code></pre></div>
+<p class="prose">A source build does not install a service. Copy the binary to <code>/usr/local/bin</code>, copy the <code>config/</code> directory to <code>/etc/oxguard</code>, and add this systemd unit as <code>/etc/systemd/system/oxguard.service</code>. The unit runs as root because oxguard has to run firewall commands and read logs.</p>
+<div class="codeblock has-cap"><div class="cap">oxguard.service</div><pre tabindex="0"><code>[Unit]
+Description=oxguard intrusion prevention
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/oxguard -c /etc/oxguard run
+Restart=on-failure
+StateDirectory=oxguard
+User=root
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+</code></pre></div>
+
+<h2 id="first-start">First start</h2>
+<p class="prose">The packages install <code>/usr/bin/oxguard</code> and put the configuration in <code>/etc/oxguard</code>: <code>jail.conf</code>, <code>filter.d/</code>, <code>action.d/</code>, and a <code>fail2ban.local</code> that sets <code>dbfile</code> to <code>/var/lib/oxguard/oxguard.db</code>.</p>
+<h3>1. Check the configuration</h3>
+<div class="codeblock"><pre tabindex="0"><code>oxguard -c /etc/oxguard check
+</code></pre></div>
+<h3>2. Try a dry run</h3>
+<p class="prose">A dry run prints the ban commands instead of executing them.</p>
+<div class="codeblock"><pre tabindex="0"><code>sudo oxguard -c /etc/oxguard run --dry-run
+</code></pre></div>
+<h3>3. Test a filter against a log</h3>
+<p class="prose">This works like <code>fail2ban-regex</code>.</p>
+<div class="codeblock"><pre tabindex="0"><code>oxguard -c /etc/oxguard regex sshd /var/log/auth.log
+</code></pre></div>
+<h3>4. Start the service</h3>
+<div class="codeblock"><pre tabindex="0"><code>sudo systemctl enable --now oxguard
+</code></pre></div>
+<h3>5. Open the dashboard</h3>
+<p class="prose">The dashboard listens on <code>http://127.0.0.1:8710</code>. On first start oxguard writes the API token to <code>/var/lib/oxguard/token</code> with mode 0600. Read it, then paste it under <strong>Settings</strong>.</p>
+<div class="codeblock"><pre tabindex="0"><code>sudo cat /var/lib/oxguard/token
+</code></pre></div>
+<p class="prose">To choose your own token, set the environment variable <code>OXGUARD_TOKEN</code> to at least 16 characters. Without a valid token the API answers 401.</p>
+<div class="alert alert-warn"><p>The dashboard and API are reachable from localhost only by default. Put a TLS reverse proxy in front of it before you expose it to a network. See <a href="security.html">security</a>.</p></div>
+<p class="prose">Next: <a href="configuration.html">enable jails and tune configuration</a>, or <a href="migrating.html">migrate from fail2ban</a>.</p>
+
+<h2 id="faq">FAQ</h2>
+<div class="faq prose"><details><summary>Is oxguard a drop-in replacement for fail2ban?</summary><div><p>Mostly for the engine, not for the tooling around it. oxguard reads fail2ban&#x27;s jail, filter and action files and uses the same firewall actions, so jails behave the same. It has no fail2ban-client socket: you manage it with the dashboard, the HTTP API and the oxguard command. Scripts that call fail2ban-client need to be changed. Stop fail2ban before you start oxguard so the two do not fight over the firewall.</p></div></details><details><summary>Does oxguard use my existing fail2ban configuration?</summary><div><p>Yes. Point it at your fail2ban directory with -c /etc/fail2ban, or copy that directory to /etc/oxguard. It understands .conf, .local and .d layering, includes and interpolation. Run oxguard -c /etc/oxguard check to see whether every jail, filter and action loads.</p></div></details><details><summary>Where does oxguard store its data?</summary><div><p>Configuration is in /etc/oxguard. Bans and history are kept in an embedded SQLite-compatible database at /var/lib/oxguard/oxguard.db, set by the dbfile option in fail2ban.local. The API token is in /var/lib/oxguard/token. Do not point oxguard at fail2ban&#x27;s own database file.</p></div></details><details><summary>How do I get the API token?</summary><div><p>oxguard creates a token on first start and writes it to /var/lib/oxguard/token with mode 0600. Read it with sudo cat /var/lib/oxguard/token and paste it under Settings in the dashboard. To choose your own, set the OXGUARD_TOKEN environment variable to at least 16 characters.</p></div></details><details><summary>Does oxguard need root?</summary><div><p>For normal operation, yes. The service runs as root because it reads protected logs and runs firewall commands. The packaged systemd unit limits the rest with NoNewPrivileges, ProtectHome and PrivateTmp. The check and regex commands only read files, and run --dry-run prints ban commands instead of executing them.</p></div></details></div>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

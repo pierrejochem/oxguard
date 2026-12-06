@@ -53,7 +53,13 @@ const MAX_MATCHES: usize = 20;
 
 impl Tracker {
     /// New tracker.
-    pub fn new(jail: &str, maxretry: u32, findtime: i64, bantime: i64, ignore: Vec<IpNet>) -> Tracker {
+    pub fn new(
+        jail: &str,
+        maxretry: u32,
+        findtime: i64,
+        bantime: i64,
+        ignore: Vec<IpNet>,
+    ) -> Tracker {
         Tracker {
             jail: jail.into(),
             maxretry: maxretry.max(1),
@@ -142,7 +148,12 @@ impl Tracker {
             return None;
         }
         let e = self.fails.remove(&f.id)?;
-        Some(self.ban(ip, now, e.times.len() as u32, e.matches.into_iter().collect()))
+        Some(self.ban(
+            ip,
+            now,
+            e.times.len() as u32,
+            e.matches.into_iter().collect(),
+        ))
     }
 
     fn ban(&mut self, ip: IpAddr, now: i64, failures: u32, matches: Vec<String>) -> Ban {
@@ -176,11 +187,19 @@ impl Tracker {
 
     /// Remove and return bans that ran out, and drop stale failure entries.
     pub fn expire(&mut self, now: i64) -> Vec<Ban> {
-        let due: Vec<IpAddr> =
-            self.bans.values().filter(|b| b.expires_at.is_some_and(|e| e <= now)).map(|b| b.ip).collect();
-        let out = due.into_iter().filter_map(|ip| self.bans.remove(&ip)).collect();
+        let due: Vec<IpAddr> = self
+            .bans
+            .values()
+            .filter(|b| b.expires_at.is_some_and(|e| e <= now))
+            .map(|b| b.ip)
+            .collect();
+        let out = due
+            .into_iter()
+            .filter_map(|ip| self.bans.remove(&ip))
+            .collect();
         let cutoff = now as f64 - self.findtime as f64;
-        self.fails.retain(|_, e| e.times.back().is_some_and(|t| *t >= cutoff));
+        self.fails
+            .retain(|_, e| e.times.back().is_some_and(|t| *t >= cutoff));
         out
     }
 

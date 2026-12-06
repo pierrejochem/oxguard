@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxguard security model and how to report a vulnerability</title>
+<meta name="description" content="oxguard security: bearer token with constant-time compare, CSP, localhost bind, validated action input and config writes, plus how to report issues.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/security.html">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="article">
+<meta property="og:title" content="oxguard security model and how to report a vulnerability">
+<meta property="og:description" content="oxguard security: bearer token with constant-time compare, CSP, localhost bind, validated action input and config writes, plus how to report issues.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/security.html">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="oxguard security model and how to report a vulnerability">
+<meta name="twitter:description" content="oxguard security: bearer token with constant-time compare, CSP, localhost bind, validated action input and config writes, plus how to report issues.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "BreadcrumbList",
+ "itemListElement": [
+  {
+   "@type": "ListItem",
+   "position": 1,
+   "name": "oxguard",
+   "item": "https://pierrejochem.github.io/oxguard/"
+  },
+  {
+   "@type": "ListItem",
+   "position": 2,
+   "name": "Security",
+   "item": "https://pierrejochem.github.io/oxguard/security.html"
+  }
+ ]
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html">Home</a></li><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating</a></li><li><a href="security.html" aria-current="page">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="index.html">oxguard</a></li><li><span aria-current="page">Security</span></li></ol></nav>
+<header class="page-head"><h1>oxguard security</h1><p class="lead">A short threat model, what oxguard does about each risk, and how to report a vulnerability.</p></header>
+<h2 id="model">Threat model in short</h2>
+<p class="prose">oxguard runs as root, parses text written by attackers and exposes a management API. Those three facts shape the design.</p>
+<div class="table-wrap" role="region" aria-label="Threat model" tabindex="0"><table class="table"><thead><tr><th scope="col">Risk</th><th scope="col">What oxguard does</th></tr></thead><tbody><tr><td>Unauthorized API access</td><td>Every API call needs a bearer token. oxguard compares tokens in constant time. Without a valid token the API returns 401. The token file has mode 0600, or you supply your own with <code>OXGUARD_TOKEN</code> (16 or more characters).</td></tr><tr><td>Network exposure</td><td>The API and dashboard bind to <code>127.0.0.1</code> by default. Put a TLS reverse proxy in front of oxguard before you expose it.</td></tr><tr><td>Browser attacks</td><td>The dashboard is served with a Content Security Policy and other security headers. It needs no external requests, fonts or scripts.</td></tr><tr><td>Hostile log content</td><td>Log lines come from attackers. The dashboard renders them as text only, never as HTML.</td></tr><tr><td>Command injection through actions</td><td>Action commands receive only validated IP addresses. Free text such as matched log lines is shell-quoted before it reaches <code>sh -c</code>.</td></tr><tr><td>Bad config writes</td><td>Config changes made through the API are validated before they are written. They go to <code>jail.d/&lt;name&gt;.local</code> and <code>fail2ban.d/oxguard.local</code>, not into your hand-edited files.</td></tr><tr><td>Memory-safety bugs</td><td>The code base uses <code>#![forbid(unsafe_code)]</code>.</td></tr><tr><td>Regex denial of service</td><td>The regex engine has a backtracking limit of 2 million steps.</td></tr></tbody></table></div>
+
+<h2 id="hardening">Deployment advice</h2>
+<ul class="prose">
+<li>Keep the default <code>127.0.0.1</code> bind. If you need remote access, use a reverse proxy with TLS and, ideally, an IP allow list or VPN.</li>
+<li>Treat the token like a root password. Anyone who has it can ban and unban addresses, change jails and, through actions, cause commands to run as root. It lives in <code>/var/lib/oxguard/token</code>.</li>
+<li>Add your own management addresses to <code>ignoreip</code> so you cannot lock yourself out. See <a href="configuration.html#ignoreip">configuration</a>.</li>
+<li>Keep the systemd unit's <code>NoNewPrivileges</code>, <code>ProtectHome</code> and <code>PrivateTmp</code> settings.</li>
+<li>Run <code>oxguard -c /etc/oxguard check</code> after every manual change to your configuration.</li>
+</ul>
+<div class="alert alert-warn"><p>oxguard is at version 0.1.0 and has not had an independent security audit. Review the configuration it will run as root before you deploy it on a critical system.</p></div>
+
+<h2 id="reporting">Report a vulnerability</h2>
+<p class="prose">Please do not open a public issue for a security problem. Report it privately through the <a href="https://github.com/pierrejochem/oxguard/security/policy">oxguard security policy on GitHub</a>.</p>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

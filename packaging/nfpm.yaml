@@ -1,0 +1,72 @@
+# nfpm configuration: builds deb, rpm and archlinux packages from target/release/oxguard.
+# Variables (set by the release workflow): VERSION, ARCH (amd64 or arm64).
+name: oxguard
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: net
+priority: optional
+maintainer: oxguard contributors <noreply@users.noreply.github.com>
+description: |
+  fail2ban rewritten in Rust, with a management dashboard.
+  Reads fail2ban jail, filter and action files, bans offenders with the
+  same firewall actions, and serves a dashboard and Prometheus metrics.
+vendor: oxguard
+homepage: https://pierrejochem.github.io/oxguard/
+license: GPL-2.0-or-later
+contents:
+  - src: target/release/oxguard
+    dst: /usr/bin/oxguard
+    file_info:
+      mode: 0755
+  - src: packaging/oxguard.service
+    dst: /usr/lib/systemd/system/oxguard.service
+    file_info:
+      mode: 0644
+  - src: config/jail.conf
+    dst: /etc/oxguard/jail.conf
+    type: config|noreplace
+  - src: config/fail2ban.conf
+    dst: /etc/oxguard/fail2ban.conf
+    type: config|noreplace
+  - src: packaging/fail2ban.local
+    dst: /etc/oxguard/fail2ban.local
+    type: config|noreplace
+  - src: config/paths-common.conf
+    dst: /etc/oxguard/paths-common.conf
+    type: config|noreplace
+  - src: config/paths-debian.conf
+    dst: /etc/oxguard/paths-debian.conf
+    type: config|noreplace
+  - src: config/paths-fedora.conf
+    dst: /etc/oxguard/paths-fedora.conf
+    type: config|noreplace
+  - src: config/paths-arch.conf
+    dst: /etc/oxguard/paths-arch.conf
+    type: config|noreplace
+  - src: config/paths-opensuse.conf
+    dst: /etc/oxguard/paths-opensuse.conf
+    type: config|noreplace
+  - src: config/paths-freebsd.conf
+    dst: /etc/oxguard/paths-freebsd.conf
+    type: config|noreplace
+  - src: config/filter.d/
+    dst: /etc/oxguard/filter.d/
+    type: tree
+  - src: config/action.d/
+    dst: /etc/oxguard/action.d/
+    type: tree
+  - dst: /etc/oxguard/jail.d
+    type: dir
+  - dst: /var/lib/oxguard
+    type: dir
+    file_info:
+      mode: 0700
+  - src: LICENSE
+    dst: /usr/share/doc/oxguard/copyright
+  - src: README.md
+    dst: /usr/share/doc/oxguard/README.md
+scripts:
+  postinstall: packaging/postinst.sh
+  preremove: packaging/prerm.sh

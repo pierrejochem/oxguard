@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxguard dashboard and HTTP API reference</title>
+<meta name="description" content="The oxguard dashboard views and the full HTTP API: routes under /api/v1, bearer token auth, live events over SSE and Prometheus /metrics.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/dashboard.html">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="article">
+<meta property="og:title" content="oxguard dashboard and HTTP API reference">
+<meta property="og:description" content="The oxguard dashboard views and the full HTTP API: routes under /api/v1, bearer token auth, live events over SSE and Prometheus /metrics.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/dashboard.html">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="oxguard dashboard and HTTP API reference">
+<meta name="twitter:description" content="The oxguard dashboard views and the full HTTP API: routes under /api/v1, bearer token auth, live events over SSE and Prometheus /metrics.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "BreadcrumbList",
+ "itemListElement": [
+  {
+   "@type": "ListItem",
+   "position": 1,
+   "name": "oxguard",
+   "item": "https://pierrejochem.github.io/oxguard/"
+  },
+  {
+   "@type": "ListItem",
+   "position": 2,
+   "name": "Dashboard and API",
+   "item": "https://pierrejochem.github.io/oxguard/dashboard.html"
+  }
+ ]
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html">Home</a></li><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html" aria-current="page">Dashboard and API</a></li><li><a href="migrating.html">Migrating</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="index.html">oxguard</a></li><li><span aria-current="page">Dashboard and API</span></li></ol></nav>
+<header class="page-head"><h1>Dashboard and API</h1><p class="lead">A fail2ban dashboard in the same binary: overview, jails, bans, a filter tester and a config editor, backed by a JSON API.</p></header>
+<h2 id="views">Views</h2>
+<p class="prose">The dashboard is served by the oxguard binary at <code>http://127.0.0.1:8710</code>. It is plain HTML, CSS and ES modules with no build step and no external requests. Enter your API token under Settings on first use.</p>
+<ul class="grid">
+<li class="card"><h3>Overview</h3><p>Tiles for active jails, current bans, failures and uptime, a failures and bans chart, top offenders and a live event feed.</p></li>
+<li class="card"><h3>Jails</h3><p>State of every jail, with start, stop and per-jail ban lists.</p></li>
+<li class="card"><h3>Bans</h3><p>Current and past bans. Ban or unban an address with a confirmation step.</p></li>
+<li class="card"><h3>Filter tester</h3><p>Paste log lines, pick a filter and see which lines match and what they capture.</p></li>
+<li class="card"><h3>Configuration</h3><p>Create and edit jails, validate, and reload.</p></li>
+<li class="card"><h3>Settings</h3><p>Enter the API token (kept only for the browser tab), pick a theme and a refresh interval, or switch to demo data.</p></li>
+</ul>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/overview-light.webp"><img src="img/overview-dark.webp" width="1440" height="900" alt="oxguard Overview view with stat tiles, a failures and bans chart, top offenders and live events" loading="lazy" decoding="async"></picture><figcaption>Overview. Screenshot with demo data.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/jails-light.webp"><img src="img/jails-dark.webp" width="1440" height="900" alt="oxguard Jails view listing each jail with its state, ban count and controls" loading="lazy" decoding="async"></picture><figcaption>Jails. Screenshot with demo data.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/filters-light.webp"><img src="img/filters-dark.webp" width="1440" height="900" alt="oxguard Filter tester view showing sample log lines matched against a filter" loading="lazy" decoding="async"></picture><figcaption>Filter tester. Screenshot with demo data.</figcaption></figure>
+<p class="muted">The screenshots show demo data with documentation IP ranges.</p>
+
+<h2 id="api">HTTP API</h2>
+<p class="prose">All routes live under <code>/api/v1</code> and need the header <code>Authorization: Bearer &lt;token&gt;</code>. Without it the API returns 401. Log lines in responses come from attackers: render them as text.</p>
+<div class="codeblock has-cap"><div class="cap">Example</div><pre tabindex="0"><code>TOKEN=$(sudo cat /var/lib/oxguard/token)
+curl -H &quot;Authorization: Bearer $TOKEN&quot; http://127.0.0.1:8710/api/v1/status
+curl -H &quot;Authorization: Bearer $TOKEN&quot; http://127.0.0.1:8710/api/v1/jails
+</code></pre></div>
+<div class="table-wrap" role="region" aria-label="API routes" tabindex="0"><table class="table"><thead><tr><th scope="col">Method</th><th scope="col">Route</th><th scope="col">Purpose</th></tr></thead><tbody><tr><td><code>GET</code></td><td><code>/api/v1/status</code></td><td>Daemon state and version</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/jails</code></td><td>All jails and their state</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/jails/{name}</code></td><td>One jail in detail</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/bans</code></td><td>Current and past bans</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/top</code></td><td>Top offenders</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/timeseries</code></td><td>Failures and bans over time</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/events</code></td><td>Live event stream (Server-Sent Events)</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/jails/{name}/ban</code></td><td>Ban an address in a jail</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/jails/{name}/unban</code></td><td>Unban an address</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/jails/{name}/start</code></td><td>Start a jail</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/jails/{name}/stop</code></td><td>Stop a jail</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/config</code></td><td>Read the effective configuration</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/config/jails</code></td><td>Create a jail</td></tr><tr><td><code>PUT</code></td><td><code>/api/v1/config/jails/{name}</code></td><td>Update a jail</td></tr><tr><td><code>DELETE</code></td><td><code>/api/v1/config/jails/{name}</code></td><td>Delete a jail</td></tr><tr><td><code>PUT</code></td><td><code>/api/v1/config/global</code></td><td>Update global settings</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/config/validate</code></td><td>Validate a change without writing it</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/reload</code></td><td>Reload configuration and restart running jails</td></tr><tr><td><code>GET</code></td><td><code>/api/v1/filters/{name}</code></td><td>Inspect a filter</td></tr><tr><td><code>POST</code></td><td><code>/api/v1/filters/test</code></td><td>Run a filter against sample log lines</td></tr><tr><td><code>GET</code></td><td><code>/metrics</code></td><td>Prometheus text format. Served outside <code>/api/v1</code>.</td></tr></tbody></table></div>
+
+<h2 id="metrics">Prometheus metrics</h2>
+<p class="prose">Scrape <code>/metrics</code> to graph jails, bans and failures next to the rest of your infrastructure. It is outside <code>/api/v1</code>, returns Prometheus text format and uses the same bearer token.</p>
+<div class="codeblock has-cap"><div class="cap">prometheus.yml</div><pre tabindex="0"><code>scrape_configs:
+  - job_name: oxguard
+    metrics_path: /metrics
+    authorization:
+      credentials_file: /etc/prometheus/oxguard.token
+    static_configs:
+      - targets: [&quot;127.0.0.1:8710&quot;]
+</code></pre></div>
+<p class="prose">If you scrape from another host, put a TLS reverse proxy in front of oxguard first. See <a href="security.html">security</a>.</p>
+
+<h2 id="events">Live events</h2>
+<p class="prose"><code>GET /api/v1/events</code> is a Server-Sent Events stream of failures, bans and jail changes. The Overview view uses it for the live feed. Browsers cannot set an Authorization header on <code>EventSource</code>, so use <code>curl -N</code> or a fetch-based client in scripts.</p>
+<div class="codeblock"><pre tabindex="0"><code>curl -N -H &quot;Authorization: Bearer $TOKEN&quot; http://127.0.0.1:8710/api/v1/events
+</code></pre></div>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

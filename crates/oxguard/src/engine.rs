@@ -86,15 +86,26 @@ impl Runner for DryRunner {
 
 pub fn build_jail(cfg: &ConfigDir, jc: JailConfig) -> Result<JailRt> {
     let mut params = Options::new();
-    params.insert("usedns".into(), jc.options.get("usedns").cloned().unwrap_or_default());
+    params.insert(
+        "usedns".into(),
+        jc.options.get("usedns").cloned().unwrap_or_default(),
+    );
     let def = FilterDef::load(cfg, &jc.filter, &params)?;
     let filter = Filter::compile(def, jc.usedns)?;
-    let mut tracker = Tracker::new(&jc.name, jc.maxretry, jc.findtime, jc.bantime, jc.ignore_nets());
+    let mut tracker = Tracker::new(
+        &jc.name,
+        jc.maxretry,
+        jc.findtime,
+        jc.bantime,
+        jc.ignore_nets(),
+    );
     if jc.bantime_increment {
         tracker = tracker.with_increment(jc.bantime_factor, jc.bantime_maxtime);
     }
     let mut tags = Options::new();
-    for k in ["port", "protocol", "chain", "bantime", "findtime", "maxretry"] {
+    for k in [
+        "port", "protocol", "chain", "bantime", "findtime", "maxretry",
+    ] {
         if let Some(v) = jc.options.get(k) {
             tags.insert(k.into(), v.clone());
         }
@@ -107,13 +118,28 @@ pub fn build_jail(cfg: &ConfigDir, jc: JailConfig) -> Result<JailRt> {
         }
         actions.push(Action::load(cfg, spec, &tags)?);
     }
-    Ok(JailRt { cfg: jc, built: true, state: Mutex::new(JailState { filter, tracker }), actions, running: AtomicBool::new(false), stop: Mutex::new(None), lines: AtomicU64::new(0), ignore_cache: Mutex::default() })
+    Ok(JailRt {
+        cfg: jc,
+        built: true,
+        state: Mutex::new(JailState { filter, tracker }),
+        actions,
+        running: AtomicBool::new(false),
+        stop: Mutex::new(None),
+        lines: AtomicU64::new(0),
+        ignore_cache: Mutex::default(),
+    })
 }
 
 /// A jail whose filter and actions are compiled on first start (keeps startup fast).
 fn stub_jail(jc: JailConfig) -> JailRt {
     let filter = Filter::from_parts(None, vec!["^$".into()], vec![], None).expect("static regex");
-    let tracker = Tracker::new(&jc.name, jc.maxretry, jc.findtime, jc.bantime, jc.ignore_nets());
+    let tracker = Tracker::new(
+        &jc.name,
+        jc.maxretry,
+        jc.findtime,
+        jc.bantime,
+        jc.ignore_nets(),
+    );
     JailRt {
         cfg: jc,
         built: false,
@@ -128,10 +154,16 @@ fn stub_jail(jc: JailConfig) -> JailRt {
 
 impl Engine {
     /// Load configuration and open the database. Jails are built but not started.
-    pub async fn new(config_dir: &str, db_path: Option<&str>, runner: Arc<dyn Runner>) -> Result<Engine> {
+    pub async fn new(
+        config_dir: &str,
+        db_path: Option<&str>,
+        runner: Arc<dyn Runner>,
+    ) -> Result<Engine> {
         let cfg = ConfigDir::new(config_dir);
         let global = load_global(&cfg)?;
-        let path = db_path.map(str::to_string).unwrap_or_else(|| global.dbfile.clone());
+        let path = db_path
+            .map(str::to_string)
+            .unwrap_or_else(|| global.dbfile.clone());
         let db = Db::open(&path).await?;
         let (events, _) = broadcast::channel(512);
         let e = Engine(Arc::new(Inner {
@@ -166,7 +198,11 @@ impl Engine {
     }
     /// Global settings snapshot.
     pub fn global(&self) -> GlobalConfig {
-        self.0.global.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.0
+            .global
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
     /// Database access.
     pub async fn db(&self) -> tokio::sync::MutexGuard<'_, Db> {
@@ -198,7 +234,13 @@ impl Engine {
 
     /// All jails, name order.
     pub fn jails(&self) -> Vec<Arc<JailRt>> {
-        self.0.jails.read().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
+        self.0
+            .jails
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// One jail.
@@ -209,11 +251,20 @@ impl Engine {
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
             .cloned()
-            .ok_or_else(|| Error::NotFound { kind: "jail", name: name.into() })
+            .ok_or_else(|| Error::NotFound {
+                kind: "jail",
+                name: name.into(),
+            })
     }
 
     async fn emit(&self, kind: &str, jail: &str, ip: &str, message: String) {
-        let ev = Event { ts: now(), kind: kind.into(), jail: jail.into(), ip: ip.into(), message };
+        let ev = Event {
+            ts: now(),
+            kind: kind.into(),
+            jail: jail.into(),
+            ip: ip.into(),
+            message,
+        };
         if let Err(e) = self.0.db.lock().await.log_event(&ev).await {
             eprintln!("db: {e}");
         }
@@ -265,7 +316,11 @@ impl Engine {
         let mut j = self.jail(name)?;
         if !j.built {
             let full = Arc::new(build_jail(&self.0.cfg, j.cfg.clone())?);
-            self.0.jails.write().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), full.clone());
+            self.0
+                .jails
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(name.to_string(), full.clone());
             j = full;
         }
         if j.running.swap(true, Ordering::SeqCst) {
@@ -282,7 +337,11 @@ impl Engine {
         let (tx, rx) = mpsc::channel::<String>(4096);
         match j.cfg.backend {
             Backend::Systemd => {
-                tokio::spawn(tail::follow_journal(j.cfg.options.get("journalmatch").cloned(), tx.clone(), stop_rx.clone()));
+                tokio::spawn(tail::follow_journal(
+                    j.cfg.options.get("journalmatch").cloned(),
+                    tx.clone(),
+                    stop_rx.clone(),
+                ));
             }
             Backend::Polling => {
                 for pat in &j.cfg.logpaths {
@@ -296,7 +355,8 @@ impl Engine {
         let eng = self.clone();
         let jr = j.clone();
         tokio::spawn(async move { eng.jail_loop(jr, rx, stop_rx).await });
-        self.emit("start", name, "", format!("jail {name} started")).await;
+        self.emit("start", name, "", format!("jail {name} started"))
+            .await;
         Ok(())
     }
 
@@ -310,11 +370,17 @@ impl Engine {
             let _ = tx.send(true);
         }
         self.run_actions(&j, "stop", None).await;
-        self.emit("stop", name, "", format!("jail {name} stopped")).await;
+        self.emit("stop", name, "", format!("jail {name} stopped"))
+            .await;
         Ok(())
     }
 
-    async fn jail_loop(&self, j: Arc<JailRt>, mut rx: mpsc::Receiver<String>, mut stop: watch::Receiver<bool>) {
+    async fn jail_loop(
+        &self,
+        j: Arc<JailRt>,
+        mut rx: mpsc::Receiver<String>,
+        mut stop: watch::Receiver<bool>,
+    ) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
         loop {
             tokio::select! {
@@ -344,7 +410,8 @@ impl Engine {
         let mut ban = None;
         if let Outcome::Failure(f) = outcome {
             if let Some(ip) = f.ip.filter(|_| !f.nofail) {
-                let ignored = lock(&j.state).tracker.is_ignored(ip) || self.ignored_by_command(j, ip, t).await;
+                let ignored = lock(&j.state).tracker.is_ignored(ip)
+                    || self.ignored_by_command(j, ip, t).await;
                 if !ignored {
                     ban = lock(&j.state).tracker.add_failure(&f, t);
                     failure = Some(f);
@@ -354,7 +421,13 @@ impl Engine {
         if let Some(f) = failure {
             self.0.metrics.failures.fetch_add(1, Ordering::Relaxed);
             let ip = f.ip.map(|i| i.to_string()).unwrap_or_default();
-            self.emit("failure", &j.cfg.name, &ip, f.line.trim().chars().take(300).collect()).await;
+            self.emit(
+                "failure",
+                &j.cfg.name,
+                &ip,
+                f.line.trim().chars().take(300).collect(),
+            )
+            .await;
         }
         if let Some(b) = ban {
             self.apply_ban(j, b).await;
@@ -363,7 +436,13 @@ impl Engine {
 
     /// Run the jail's `ignorecommand` (`<ip>` is substituted); exit status 0 means ignore. Cached for 60 s.
     async fn ignored_by_command(&self, j: &Arc<JailRt>, ip: IpAddr, t: i64) -> bool {
-        let Some(cmd) = j.cfg.options.get("ignorecommand").map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else {
+        let Some(cmd) = j
+            .cfg
+            .options
+            .get("ignorecommand")
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+        else {
             return false;
         };
         if let Some((at, v)) = lock(&j.ignore_cache).get(&ip).copied() {
@@ -373,7 +452,9 @@ impl Engine {
         }
         let mut tags = Options::new();
         tags.insert("ip".into(), ip.to_string());
-        let Ok(rendered) = oxguard_core::ini::substitute_tags(&cmd, &tags) else { return false };
+        let Ok(rendered) = oxguard_core::ini::substitute_tags(&cmd, &tags) else {
+            return false;
+        };
         let runner = self.0.runner.clone();
         let res = tokio::task::spawn_blocking(move || runner.run(&rendered)).await;
         let ignored = matches!(res, Ok(Ok(())));
@@ -391,14 +472,27 @@ impl Engine {
             eprintln!("db: {e}");
         }
         self.run_actions(j, "ban", Some(b.clone())).await;
-        self.emit("ban", &j.cfg.name, &b.ip.to_string(), format!("banned after {} failures", b.failures)).await;
+        self.emit(
+            "ban",
+            &j.cfg.name,
+            &b.ip.to_string(),
+            format!("banned after {} failures", b.failures),
+        )
+        .await;
     }
 
     async fn lift(&self, j: &Arc<JailRt>, b: Ban, why: &str) {
         self.0.metrics.unbans.fetch_add(1, Ordering::Relaxed);
-        let _ = self.0.db.lock().await.end_ban(&j.cfg.name, b.ip, now()).await;
+        let _ = self
+            .0
+            .db
+            .lock()
+            .await
+            .end_ban(&j.cfg.name, b.ip, now())
+            .await;
         self.run_actions(j, "unban", Some(b.clone())).await;
-        self.emit("unban", &j.cfg.name, &b.ip.to_string(), why.into()).await;
+        self.emit("unban", &j.cfg.name, &b.ip.to_string(), why.into())
+            .await;
     }
 
     async fn expire(&self, j: &Arc<JailRt>) {
@@ -417,7 +511,10 @@ impl Engine {
                 self.apply_ban(&j, b).await;
                 Ok(())
             }
-            None => Err(Error::Invalid { what: "ban", detail: format!("{ip} is already banned in {jail}") }),
+            None => Err(Error::Invalid {
+                what: "ban",
+                detail: format!("{ip} is already banned in {jail}"),
+            }),
         }
     }
 
@@ -430,13 +527,21 @@ impl Engine {
                 self.lift(&j, b, "unbanned manually").await;
                 Ok(())
             }
-            None => Err(Error::Invalid { what: "unban", detail: format!("{ip} is not banned in {jail}") }),
+            None => Err(Error::Invalid {
+                what: "unban",
+                detail: format!("{ip} is not banned in {jail}"),
+            }),
         }
     }
 
     /// Re-read configuration; running jails restart with the new settings.
     pub async fn reload(&self) -> Result<Vec<String>> {
-        let was: Vec<String> = self.jails().iter().filter(|j| j.running.load(Ordering::SeqCst)).map(|j| j.cfg.name.clone()).collect();
+        let was: Vec<String> = self
+            .jails()
+            .iter()
+            .filter(|j| j.running.load(Ordering::SeqCst))
+            .map(|j| j.cfg.name.clone())
+            .collect();
         for n in &was {
             let _ = self.stop_jail(n).await;
         }
@@ -454,7 +559,8 @@ impl Engine {
                 }
             }
         }
-        self.emit("reload", "", "", "configuration reloaded".into()).await;
+        self.emit("reload", "", "", "configuration reloaded".into())
+            .await;
         Ok(errors)
     }
 

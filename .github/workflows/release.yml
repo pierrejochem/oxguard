@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: package (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64, rpm_arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: arm64, rpm_arch: aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Version
+        id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: cargo build --release --locked
+      - name: Install nfpm
+        run: |
+          NFPM_VERSION=2.41.1
+          case "$(uname -m)" in x86_64) a=x86_64;; aarch64) a=arm64;; esac
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${a}.tar.gz" | tar -xz nfpm
+          sudo install -m755 nfpm /usr/local/bin/nfpm
+      - name: Package
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          for fmt in deb rpm archlinux; do nfpm package -p "$fmt" -f packaging/nfpm.yaml -t dist/; done
+          ls -l dist
+      - name: Smoke test packages
+        run: |
+          set -e
+          deb=$(ls dist/*.deb); rpm=$(ls dist/*.rpm); pkg=$(ls dist/*.pkg.tar.zst)
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:stable-slim sh -c 'apt-get update -qq && apt-get install -y -qq /dist/'"$(basename "$deb")"' && oxguard --version && oxguard -c /etc/oxguard check'
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c 'dnf install -y -q /dist/'"$(basename "$rpm")"' && oxguard --version && oxguard -c /etc/oxguard check'
+          docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest sh -c 'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /dist/'"$(basename "$pkg")"' && oxguard --version && oxguard -c /etc/oxguard check'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: packages-*
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "oxguard $GITHUB_REF_NAME" --generate-notes

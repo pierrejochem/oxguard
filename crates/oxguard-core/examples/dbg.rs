@@ -6,7 +6,11 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let cfg = ConfigDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config"));
     let mut opts = Options::new();
-    for kv in std::env::var("DBG_OPTS").unwrap_or_default().split(";;").filter(|x| !x.is_empty()) {
+    for kv in std::env::var("DBG_OPTS")
+        .unwrap_or_default()
+        .split(";;")
+        .filter(|x| !x.is_empty())
+    {
         if let Some((k, v)) = kv.split_once('=') {
             opts.insert(k.to_string(), v.to_string());
         }
@@ -19,7 +23,10 @@ fn main() {
     if let Some(p) = &def.prefregex {
         let r = oxguard_core::failregex::FailRegex::new(p, false).unwrap();
         let stripped = " digital-mlhhyiqscv sshd[13709]: error: PAM: Authentication failure for myhlj1374 from 192.030.0.6";
-        println!("pref on stripped: {:?}", r.search(stripped).map(|h| h.groups));
+        println!(
+            "pref on stripped: {:?}",
+            r.search(stripped).map(|h| h.groups)
+        );
     }
     for (i, p) in def.failregex.iter().enumerate() {
         match oxguard_core::failregex::FailRegex::new(p, false) {

@@ -37,13 +37,18 @@ const DEFAULT_TEMPLATES: &[&str] = &[
     r"TAI64N",
 ];
 
-const MONTHS: [&str; 12] =
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
 
 fn token_regex(tok: &str) -> Option<&'static str> {
     Some(match tok {
-        "a" | "A" => r"(?P<a>Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)",
-        "b" | "B" => r"(?P<b>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)",
+        "a" | "A" => {
+            r"(?P<a>Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+        }
+        "b" | "B" => {
+            r"(?P<b>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)"
+        }
         "d" => r"(?P<d>[1-2]\d|[0 ]?[1-9]|3[0-1])",
         "Exd" => r"(?P<d>[1-2]\d|0[1-9]|3[0-1])",
         "e" => r"(?P<d>[1-2]\d|[ 0]?[1-9]|3[0-1])",
@@ -154,12 +159,26 @@ impl DateTemplate {
                     r"(?:^|(?<=^\[)|(?<=\baudit\())(?P<epoch>\d{10,11})\b(?:\.(?P<f>\d{3,6}))?",
                 )
                 .map_err(|e| regex_err(pat, e))?;
-                return Ok(DateTemplate { re, kind: Kind::Epoch, pattern: pattern.trim().into(), line_begin: true });
+                return Ok(DateTemplate {
+                    re,
+                    kind: Kind::Epoch,
+                    pattern: pattern.trim().into(),
+                    line_begin: true,
+                });
             }
             "TAI64N" => {
-                let src = if line_begin { r"^(?:\W{0,2})?(?P<tai>@[0-9a-f]{24})" } else { r"(?P<tai>@[0-9a-f]{24})" };
+                let src = if line_begin {
+                    r"^(?:\W{0,2})?(?P<tai>@[0-9a-f]{24})"
+                } else {
+                    r"(?P<tai>@[0-9a-f]{24})"
+                };
                 let re = Regex::new(src).map_err(|e| regex_err(pat, e))?;
-                return Ok(DateTemplate { re, kind: Kind::Tai64n, pattern: pattern.trim().into(), line_begin });
+                return Ok(DateTemplate {
+                    re,
+                    kind: Kind::Tai64n,
+                    pattern: pattern.trim().into(),
+                    line_begin,
+                });
             }
             _ => {}
         }
@@ -190,7 +209,12 @@ impl DateTemplate {
         let end = if no_end { "" } else { r"(?=\b|\W|$)" };
         let src = format!("(?i){begin}{core}{end}");
         let re = Regex::new(&src).map_err(|e| regex_err(&src, e))?;
-        Ok(DateTemplate { re, kind: Kind::Pattern, pattern: pattern.trim().into(), line_begin: line_begin || caret })
+        Ok(DateTemplate {
+            re,
+            kind: Kind::Pattern,
+            pattern: pattern.trim().into(),
+            line_begin: line_begin || caret,
+        })
     }
 
     /// Find and decode a date in `line`.
@@ -205,21 +229,33 @@ impl DateTemplate {
                     t += format!("0.{}", f.as_str()).parse::<f64>().ok()?;
                     end = f.end();
                 }
-                Some(DateMatch { start: m.start(), end, epoch: t })
+                Some(DateMatch {
+                    start: m.start(),
+                    end,
+                    epoch: t,
+                })
             }
             Kind::Tai64n => {
                 let m = caps.name("tai")?;
                 let hex = &m.as_str()[1..17];
                 let secs = u64::from_str_radix(hex, 16).ok()?;
                 let nanos = u32::from_str_radix(&m.as_str()[17..25], 16).ok()?;
-                let epoch = (secs as i128 - 4_611_686_018_427_387_904i128) as f64
-                    + f64::from(nanos) / 1e9;
-                Some(DateMatch { start: m.start(), end: m.end(), epoch })
+                let epoch =
+                    (secs as i128 - 4_611_686_018_427_387_904i128) as f64 + f64::from(nanos) / 1e9;
+                Some(DateMatch {
+                    start: m.start(),
+                    end: m.end(),
+                    epoch,
+                })
             }
             Kind::Pattern => {
                 let whole = caps.name("_date")?;
                 let epoch = decode(&caps, now)?;
-                Some(DateMatch { start: whole.start(), end: whole.end(), epoch })
+                Some(DateMatch {
+                    start: whole.start(),
+                    end: whole.end(),
+                    epoch,
+                })
             }
         }
     }
@@ -247,7 +283,10 @@ fn mark_date_group(body: &mut String) -> bool {
 }
 
 fn regex_err(src: &str, e: fancy_regex::Error) -> Error {
-    Error::Regex { regex: src.into(), reason: e.to_string() }
+    Error::Regex {
+        regex: src.into(),
+        reason: e.to_string(),
+    }
 }
 
 fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
@@ -258,7 +297,11 @@ fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
         y.parse::<i32>().ok()?
     } else if let Some(y) = get("y") {
         let y: i32 = y.parse().ok()?;
-        if y >= 69 { 1900 + y } else { 2000 + y }
+        if y >= 69 {
+            1900 + y
+        } else {
+            2000 + y
+        }
     } else {
         had_year = false;
         local_now.year()
@@ -276,13 +319,27 @@ fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
         Some(d) => d.parse::<u32>().ok()?,
         None => local_now.day(),
     };
-    let mut hour = get("H").or_else(|| get("I")).map(|h| h.parse::<u32>()).transpose().ok()?.unwrap_or(0);
+    let mut hour = get("H")
+        .or_else(|| get("I"))
+        .map(|h| h.parse::<u32>())
+        .transpose()
+        .ok()?
+        .unwrap_or(0);
     if let (Some(p), true) = (get("p"), caps.name("I").is_some()) {
         let pm = p.eq_ignore_ascii_case("pm");
         hour = hour % 12 + if pm { 12 } else { 0 };
     }
-    let minute = get("M").map(|v| v.parse::<u32>()).transpose().ok()?.unwrap_or(0);
-    let second = get("S").map(|v| v.parse::<u32>()).transpose().ok()?.unwrap_or(0).min(59);
+    let minute = get("M")
+        .map(|v| v.parse::<u32>())
+        .transpose()
+        .ok()?
+        .unwrap_or(0);
+    let second = get("S")
+        .map(|v| v.parse::<u32>())
+        .transpose()
+        .ok()?
+        .unwrap_or(0)
+        .min(59);
     let frac = match get("f") {
         Some(f) => format!("0.{f}").parse::<f64>().ok()?,
         None => 0.0,
@@ -304,7 +361,8 @@ fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
     }
     // A yearless date in the future is last year's (log rotation across new year).
     if !had_year && has_date && epoch > now as f64 + 86_400.0 {
-        let prev = NaiveDate::from_ymd_opt(year - 1, month, day.max(1))?.and_hms_opt(hour, minute, second)?;
+        let prev = NaiveDate::from_ymd_opt(year - 1, month, day.max(1))?
+            .and_hms_opt(hour, minute, second)?;
         epoch = Local.from_local_datetime(&prev).earliest()?.timestamp() as f64 + frac;
     }
     Some(epoch)
@@ -323,7 +381,10 @@ fn zone_offset(z: &str) -> Option<i64> {
             };
             Some(sign * (h * 3600 + m * 60))
         }
-        _ => TZ_ABBR.iter().find(|(_, names)| names.split(' ').any(|n| n == z)).map(|(h, _)| (*h * 3600.0) as i64),
+        _ => TZ_ABBR
+            .iter()
+            .find(|(_, names)| names.split(' ').any(|n| n == z))
+            .map(|(h, _)| (*h * 3600.0) as i64),
     }
 }
 
@@ -338,7 +399,10 @@ const TZ_ABBR: &[(f64, &str)] = &[
     (-6.0, "S CST EAST GALT HAR HNC MDT"),
     (-5.0, "R CDT COT EASST ECT EST ET HAC HNE PET"),
     (-4.0, "Q AST BOT CLT COST EDT FKT GYT HAE HNA PYT"),
-    (-3.0, "P ADT ART BRT CLST FKST GFT HAA PMST PYST SRT UYT WGT"),
+    (
+        -3.0,
+        "P ADT ART BRT CLST FKST GFT HAA PMST PYST SRT UYT WGT",
+    ),
     (-2.0, "O BRST FNT PMDT UYST WGST"),
     (-1.0, "N AZOT CVT EGT"),
     (0.0, "Z EGST GMT UTC WET WT"),
@@ -346,14 +410,23 @@ const TZ_ABBR: &[(f64, &str)] = &[
     (2.0, "B CAT CEDT CEST EET SAST WAST"),
     (3.0, "C EAT EEDT EEST IDT MSK"),
     (4.0, "D AMT AZT GET GST KUYT MSD MUT RET SAMT SCT"),
-    (5.0, "E AMST AQTT AZST HMT MAWT MVT PKT TFT TJT TMT UZT YEKT"),
+    (
+        5.0,
+        "E AMST AQTT AZST HMT MAWT MVT PKT TFT TJT TMT UZT YEKT",
+    ),
     (6.0, "F ALMT BIOT BTT IOT KGT NOVT OMST YEKST"),
     (7.0, "G CXT DAVT HOVT ICT KRAT NOVST OMSST THA WIB"),
-    (8.0, "H ACT AWST BDT BNT CAST HKT IRKT KRAST MYT PHT SGT ULAT WITA WST"),
+    (
+        8.0,
+        "H ACT AWST BDT BNT CAST HKT IRKT KRAST MYT PHT SGT ULAT WITA WST",
+    ),
     (9.0, "I AWDT IRKST JST KST PWT TLT WDT WIT YAKT"),
     (10.0, "K AEST ChST PGT VLAT YAKST YAPT"),
     (11.0, "L AEDT LHDT MAGT NCT PONT SBT VLAST VUT"),
-    (12.0, "M ANAST ANAT FJT GILT MAGST MHT NZST PETST PETT TVT WFT"),
+    (
+        12.0,
+        "M ANAST ANAT FJT GILT MAGST MHT NZST PETST PETT TVT WFT",
+    ),
     (13.0, "FJST NZDT"),
     (11.5, "NFT"),
     (10.5, "ACDT LHST"),
@@ -397,7 +470,10 @@ impl DateDetector {
             }
         }
         anchored.extend(plain);
-        DateDetector { templates: std::sync::Arc::new(anchored), last: 0 }
+        DateDetector {
+            templates: std::sync::Arc::new(anchored),
+            last: 0,
+        }
     }
 
     /// Detector for one user-supplied `datepattern` (may be several lines).
@@ -405,7 +481,13 @@ impl DateDetector {
         let mut t = Vec::new();
         for line in pattern.lines().map(str::trim).filter(|l| !l.is_empty()) {
             if line.eq_ignore_ascii_case("{^LN-BEG}") {
-                t.extend(Self::with_defaults().templates.iter().filter(|x| x.line_begin).cloned());
+                t.extend(
+                    Self::with_defaults()
+                        .templates
+                        .iter()
+                        .filter(|x| x.line_begin)
+                        .cloned(),
+                );
             } else if line.contains("{DATE}") {
                 for d in DEFAULT_TEMPLATES {
                     let d = d.trim_start_matches("{^LN-BEG}").trim_start_matches('^');
@@ -423,7 +505,10 @@ impl DateDetector {
         if t.is_empty() {
             return Ok(Self::with_defaults());
         }
-        Ok(DateDetector { templates: std::sync::Arc::new(t), last: 0 })
+        Ok(DateDetector {
+            templates: std::sync::Arc::new(t),
+            last: 0,
+        })
     }
 
     /// Detect the date in `line`; `now` resolves yearless dates.
@@ -480,7 +565,9 @@ mod tests {
     #[test]
     fn iso_with_zone() {
         let mut d = DateDetector::with_defaults();
-        let m = d.detect("2005-01-23 21:59:59 +0100 sshd failed", 1_700_000_000).unwrap();
+        let m = d
+            .detect("2005-01-23 21:59:59 +0100 sshd failed", 1_700_000_000)
+            .unwrap();
         assert_eq!(m.epoch as i64, 1_106_513_999);
         assert_eq!(m.start, 0);
     }
@@ -488,14 +575,22 @@ mod tests {
     #[test]
     fn syslog_without_year() {
         let mut d = DateDetector::with_defaults();
-        let m = d.detect("Jan 23 21:59:59 host sshd[1]: x", 1_700_000_000).unwrap();
-        assert_eq!(&"Jan 23 21:59:59 host sshd[1]: x"[m.start..m.end], "Jan 23 21:59:59");
+        let m = d
+            .detect("Jan 23 21:59:59 host sshd[1]: x", 1_700_000_000)
+            .unwrap();
+        assert_eq!(
+            &"Jan 23 21:59:59 host sshd[1]: x"[m.start..m.end],
+            "Jan 23 21:59:59"
+        );
     }
 
     #[test]
     fn epoch_and_tai() {
         let mut d = DateDetector::with_defaults();
-        assert_eq!(d.detect("1137844799 foo", 0).unwrap().epoch as i64, 1_137_844_799);
+        assert_eq!(
+            d.detect("1137844799 foo", 0).unwrap().epoch as i64,
+            1_137_844_799
+        );
         let t = DateTemplate::new("TAI64N").unwrap();
         assert!(t.find("@4000000052f88cd30ac41834 x", 0).is_some());
     }
@@ -503,11 +598,12 @@ mod tests {
     #[test]
     fn custom_pattern() {
         let mut d = DateDetector::with_pattern("%d/%b/%Y:%H:%M:%S %z").unwrap();
-        let m = d.detect("1.2.3.4 [31/Oct/2006:09:22:55 -0000] GET", 0).unwrap();
+        let m = d
+            .detect("1.2.3.4 [31/Oct/2006:09:22:55 -0000] GET", 0)
+            .unwrap();
         assert_eq!(m.epoch as i64, 1_162_286_575);
     }
 }
-
 
 #[cfg(test)]
 mod pattern_tests {
@@ -534,6 +630,9 @@ mod pattern_tests {
     #[test]
     fn tai64n_value() {
         let t = DateTemplate::new("TAI64N").unwrap();
-        assert_eq!(t.find("@400000004c91b044077a9e94 x", 0).unwrap().epoch as i64, 1_284_616_260);
+        assert_eq!(
+            t.find("@400000004c91b044077a9e94 x", 0).unwrap().epoch as i64,
+            1_284_616_260
+        );
     }
 }

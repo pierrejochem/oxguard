@@ -1,0 +1,43 @@
+# Maintainer: oxguard contributors
+# Builds oxguard from a release tag. For prebuilt packages see the GitHub releases page.
+pkgname=oxguard
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='fail2ban rewritten in Rust, with a management dashboard'
+arch=('x86_64' 'aarch64')
+url='https://pierrejochem.github.io/oxguard/'
+license=('GPL-2.0-or-later')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+backup=('etc/oxguard/jail.conf' 'etc/oxguard/fail2ban.conf' 'etc/oxguard/fail2ban.local')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/pierrejochem/oxguard/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  cargo test --release --locked
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/oxguard "$pkgdir/usr/bin/oxguard"
+  install -Dm644 packaging/oxguard.service "$pkgdir/usr/lib/systemd/system/oxguard.service"
+  install -d "$pkgdir/etc/oxguard"
+  cp -a config/. "$pkgdir/etc/oxguard/"
+  install -Dm644 packaging/fail2ban.local "$pkgdir/etc/oxguard/fail2ban.local"
+  install -dm700 "$pkgdir/var/lib/oxguard"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

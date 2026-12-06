@@ -9,16 +9,24 @@ use crate::net::IpNet;
 pub fn parse_time_span(s: &str) -> Result<i64> {
     let s = s.trim();
     if s.is_empty() {
-        return Err(Error::Invalid { what: "time span", detail: "empty".into() });
+        return Err(Error::Invalid {
+            what: "time span",
+            detail: "empty".into(),
+        });
     }
     if let Ok(n) = s.parse::<i64>() {
         return Ok(n);
     }
     let mut total = 0i64;
     for part in s.split([' ', ',']).filter(|p| !p.is_empty()) {
-        let split = part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len());
+        let split = part
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(part.len());
         let (num, unit) = part.split_at(split);
-        let n: i64 = num.parse().map_err(|_| Error::Invalid { what: "time span", detail: s.into() })?;
+        let n: i64 = num.parse().map_err(|_| Error::Invalid {
+            what: "time span",
+            detail: s.into(),
+        })?;
         let mult = match unit.to_ascii_lowercase().as_str() {
             "" | "s" | "sec" | "second" | "seconds" => 1,
             "m" | "min" | "minute" | "minutes" => 60,
@@ -27,7 +35,12 @@ pub fn parse_time_span(s: &str) -> Result<i64> {
             "w" | "week" | "weeks" => 604_800,
             "mo" | "month" | "months" => 2_592_000,
             "y" | "year" | "years" => 31_536_000,
-            _ => return Err(Error::Invalid { what: "time span", detail: s.into() }),
+            _ => {
+                return Err(Error::Invalid {
+                    what: "time span",
+                    detail: s.into(),
+                })
+            }
         };
         total += n * mult;
     }
@@ -90,25 +103,51 @@ pub struct JailConfig {
 impl JailConfig {
     /// Parse the networks in `ignoreip`.
     pub fn ignore_nets(&self) -> Vec<IpNet> {
-        self.ignoreip.iter().filter_map(|s| IpNet::parse(s).ok()).collect()
+        self.ignoreip
+            .iter()
+            .filter_map(|s| IpNet::parse(s).ok())
+            .collect()
     }
 
     pub fn from_options(name: &str, o: Options) -> Result<JailConfig> {
-        let get = |k: &str| o.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let num = |k: &str, d: i64| -> Result<i64> { get(k).map_or(Ok(d), |v| parse_time_span(&v)) };
+        let get = |k: &str| {
+            o.get(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let num =
+            |k: &str, d: i64| -> Result<i64> { get(k).map_or(Ok(d), |v| parse_time_span(&v)) };
         let enabled = get("enabled").and_then(|v| parse_bool(&v)).unwrap_or(false);
         let filter = get("filter").unwrap_or_else(|| name.to_string());
         let logpaths: Vec<String> = get("logpath")
-            .map(|v| v.lines().flat_map(|l| l.split_whitespace()).map(str::to_string).collect())
+            .map(|v| {
+                v.lines()
+                    .flat_map(|l| l.split_whitespace())
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         let backend = match get("backend").as_deref() {
             Some("systemd") => Backend::Systemd,
             _ => Backend::Polling,
         };
         let ignoreip = get("ignoreip")
-            .map(|v| v.split([' ', ',', '\n']).filter(|s| !s.is_empty()).map(str::to_string).collect())
+            .map(|v| {
+                v.split([' ', ',', '\n'])
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
-        let actions = get("action").map(|v| v.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+        let actions = get("action")
+            .map(|v| {
+                v.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(JailConfig {
             name: name.to_string(),
             enabled,
@@ -121,8 +160,12 @@ impl JailConfig {
             ignoreip,
             actions,
             usedns: get("usedns").map_or(UseDns::Warn, |v| UseDns::parse(&v)),
-            bantime_increment: get("bantime.increment").and_then(|v| parse_bool(&v)).unwrap_or(false),
-            bantime_factor: get("bantime.factor").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+            bantime_increment: get("bantime.increment")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(false),
+            bantime_factor: get("bantime.factor")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.0),
             bantime_maxtime: get("bantime.maxtime").and_then(|v| parse_time_span(&v).ok()),
             options: o,
         })
@@ -149,7 +192,10 @@ pub fn load_jails(cfg: &ConfigDir) -> Result<Vec<JailConfig>> {
             continue;
         }
         let o = ini.resolved(name, &Options::new())?;
-        jails.push(JailConfig::from_options(name, o).map_err(|e| Error::config(format!("jail [{name}]: {e}")))?);
+        jails.push(
+            JailConfig::from_options(name, o)
+                .map_err(|e| Error::config(format!("jail [{name}]: {e}")))?,
+        );
     }
     Ok(jails)
 }
@@ -157,11 +203,19 @@ pub fn load_jails(cfg: &ConfigDir) -> Result<Vec<JailConfig>> {
 /// Load `fail2ban.conf` (+ `.local`) global settings.
 pub fn load_global(cfg: &ConfigDir) -> Result<GlobalConfig> {
     let ini = cfg.read_layered("", "fail2ban")?;
-    let o = ini.resolved("Definition", &Options::new()).unwrap_or_default();
+    let o = ini
+        .resolved("Definition", &Options::new())
+        .unwrap_or_default();
     Ok(GlobalConfig {
         loglevel: o.get("loglevel").cloned().unwrap_or_else(|| "INFO".into()),
-        dbpurgeage: o.get("dbpurgeage").and_then(|v| parse_time_span(v).ok()).unwrap_or(86_400),
-        dbfile: o.get("dbfile").cloned().unwrap_or_else(|| "/var/lib/oxguard/oxguard.sqlite3".into()),
+        dbpurgeage: o
+            .get("dbpurgeage")
+            .and_then(|v| parse_time_span(v).ok())
+            .unwrap_or(86_400),
+        dbfile: o
+            .get("dbfile")
+            .cloned()
+            .unwrap_or_else(|| "/var/lib/oxguard/oxguard.sqlite3".into()),
     })
 }
 

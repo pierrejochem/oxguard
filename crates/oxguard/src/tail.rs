@@ -67,7 +67,8 @@ pub async fn follow_file(path: PathBuf, tx: mpsc::Sender<String>, mut stop: watc
                             partial.extend_from_slice(&buf);
                             while let Some(i) = partial.iter().position(|b| *b == b'\n') {
                                 let line: Vec<u8> = partial.drain(..=i).collect();
-                                let text = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
+                                let text =
+                                    String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
                                 if tx.send(text).await.is_err() {
                                     return;
                                 }
@@ -85,15 +86,26 @@ pub async fn follow_file(path: PathBuf, tx: mpsc::Sender<String>, mut stop: watc
 }
 
 /// Follow the systemd journal via `journalctl`, optionally restricted by match expressions.
-pub async fn follow_journal(matches: Option<String>, tx: mpsc::Sender<String>, mut stop: watch::Receiver<bool>) {
+pub async fn follow_journal(
+    matches: Option<String>,
+    tx: mpsc::Sender<String>,
+    mut stop: watch::Receiver<bool>,
+) {
     let mut cmd = tokio::process::Command::new("journalctl");
     cmd.args(["-f", "-n", "0", "-o", "short-iso", "--no-pager"]);
     if let Some(m) = matches {
-        cmd.args(m.split_whitespace().filter(|a| a.contains('=') || *a == "+"));
+        cmd.args(
+            m.split_whitespace()
+                .filter(|a| a.contains('=') || *a == "+"),
+        );
     }
-    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
     let Ok(mut child) = cmd.spawn() else { return };
-    let Some(out) = child.stdout.take() else { return };
+    let Some(out) = child.stdout.take() else {
+        return;
+    };
     let mut lines = BufReader::new(out).lines();
     loop {
         tokio::select! {
@@ -138,7 +150,13 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap(), "two");
         std::fs::remove_file(&f).unwrap();
         std::fs::write(&f, "three\n").unwrap();
-        assert_eq!(tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap(), "three");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            "three"
+        );
         stop_tx.send(true).unwrap();
         h.await.unwrap();
         std::fs::remove_dir_all(&dir).ok();

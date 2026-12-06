@@ -1,0 +1,3 @@
+# oxguard overrides. Keeps oxguard's own database apart from fail2ban's.
+[Definition]
+dbfile = /var/lib/oxguard/oxguard.db

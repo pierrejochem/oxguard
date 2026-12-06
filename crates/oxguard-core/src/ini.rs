@@ -54,13 +54,15 @@ impl Ini {
                     }
                     continue;
                 }
-                return Err(Error::config(format!("{origin}:{}: unexpected indentation", n + 1)));
+                return Err(Error::config(format!(
+                    "{origin}:{}: unexpected indentation",
+                    n + 1
+                )));
             }
             if let Some(rest) = trimmed.strip_prefix('[') {
-                let name = rest
-                    .split_once(']')
-                    .map(|(a, _)| a.trim())
-                    .ok_or_else(|| Error::config(format!("{origin}:{}: bad section header", n + 1)))?;
+                let name = rest.split_once(']').map(|(a, _)| a.trim()).ok_or_else(|| {
+                    Error::config(format!("{origin}:{}: bad section header", n + 1))
+                })?;
                 section = Some(name.to_string());
                 last_key = None;
                 if !name.eq_ignore_ascii_case("DEFAULT") {
@@ -69,11 +71,17 @@ impl Ini {
                 continue;
             }
             let Some(sec) = &section else {
-                return Err(Error::config(format!("{origin}:{}: option outside a section", n + 1)));
+                return Err(Error::config(format!(
+                    "{origin}:{}: option outside a section",
+                    n + 1
+                )));
             };
             let pos = trimmed.find(['=', ':']);
             let (k, v) = match pos {
-                Some(p) => (trimmed[..p].trim(), strip_inline_comment(&trimmed[p + 1..]).trim()),
+                Some(p) => (
+                    trimmed[..p].trim(),
+                    strip_inline_comment(&trimmed[p + 1..]).trim(),
+                ),
                 None => (trimmed, ""),
             };
             let key = k.to_string();
@@ -149,7 +157,10 @@ impl Ini {
         let mut out = Options::new();
         for (k, v) in &raw {
             // an unresolvable reference only matters if the option is used; keep it raw
-            out.insert(k.clone(), interpolate(v, &raw, 0).unwrap_or_else(|_| v.clone()));
+            out.insert(
+                k.clone(),
+                interpolate(v, &raw, 0).unwrap_or_else(|_| v.clone()),
+            );
         }
         Ok(out)
     }
@@ -194,7 +205,9 @@ fn expand_known(v: &str, dst: &Options, fallback: Option<&Options>) -> String {
 /// Expand `%(name)s` references (and `%%`) against `vars`.
 pub fn interpolate(value: &str, vars: &Options, depth: u32) -> Result<String> {
     if depth > 12 {
-        return Err(Error::config(format!("interpolation too deep near `{value}`")));
+        return Err(Error::config(format!(
+            "interpolation too deep near `{value}`"
+        )));
     }
     if !value.contains('%') {
         return Ok(value.to_string());
@@ -218,7 +231,9 @@ pub fn interpolate(value: &str, vars: &Options, depth: u32) -> Result<String> {
                     match vars.get(name) {
                         Some(v) => out.push_str(&interpolate(v, vars, depth + 1)?),
                         None => {
-                            return Err(Error::config(format!("unknown interpolation key `{name}`")))
+                            return Err(Error::config(format!(
+                                "unknown interpolation key `{name}`"
+                            )))
                         }
                     }
                     let skip = end + 3; // name chars + ")s" (the "(" is consumed below)
@@ -266,14 +281,24 @@ impl ConfigDir {
         if depth > 8 {
             return Err(Error::config(format!("include nesting too deep at {stem}")));
         }
-        let base = if dir.is_empty() { self.root.clone() } else { self.root.join(dir) };
-        let mut files = vec![base.join(format!("{stem}.conf")), base.join(format!("{stem}.local"))];
+        let base = if dir.is_empty() {
+            self.root.clone()
+        } else {
+            self.root.join(dir)
+        };
+        let mut files = vec![
+            base.join(format!("{stem}.conf")),
+            base.join(format!("{stem}.local")),
+        ];
         let dd = base.join(format!("{stem}.d"));
         if let Ok(rd) = std::fs::read_dir(&dd) {
             let mut extra: Vec<PathBuf> = rd
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| {
-                    matches!(p.extension().and_then(|e| e.to_str()), Some("conf") | Some("local"))
+                    matches!(
+                        p.extension().and_then(|e| e.to_str()),
+                        Some("conf") | Some("local")
+                    )
                 })
                 .collect();
             extra.sort_by_key(|p| {
@@ -287,7 +312,9 @@ impl ConfigDir {
         }
         let mut merged = Ini::default();
         for f in files {
-            let Some(text) = Self::read_file(&f)? else { continue };
+            let Some(text) = Self::read_file(&f)? else {
+                continue;
+            };
             let one = Ini::parse(&text, &f.display().to_string())?;
             let mut before = Vec::new();
             let mut after = Vec::new();
@@ -315,14 +342,21 @@ impl ConfigDir {
     fn read_include(&self, dir: &str, name: &str, depth: u32) -> Result<Ini> {
         if let Some(single) = name.strip_suffix(".local") {
             // an explicit `.local` include is exactly that file (plus its own includes)
-            let base = if dir.is_empty() { self.root.clone() } else { self.root.join(dir) };
+            let base = if dir.is_empty() {
+                self.root.clone()
+            } else {
+                self.root.join(dir)
+            };
             let path = base.join(format!("{single}.local"));
             return match Self::read_file(&path)? {
                 Some(t) => Ini::parse(&t, &path.display().to_string()),
                 None => Ok(Ini::default()),
             };
         }
-        let stem = name.strip_suffix(".conf").or_else(|| name.strip_suffix(".local")).unwrap_or(name);
+        let stem = name
+            .strip_suffix(".conf")
+            .or_else(|| name.strip_suffix(".local"))
+            .unwrap_or(name);
         self.read_layered_depth(dir, stem, depth + 1)
     }
 
@@ -422,5 +456,7 @@ pub fn substitute_tags(value: &str, tags: &Options) -> Result<String> {
             return Ok(v);
         }
     }
-    Err(Error::config("tag substitution did not converge (recursive definition)"))
+    Err(Error::config(
+        "tag substitution did not converge (recursive definition)",
+    ))
 }

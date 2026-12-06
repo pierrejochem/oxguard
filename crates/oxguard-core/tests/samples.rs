@@ -15,7 +15,9 @@ fn root() -> PathBuf {
 }
 
 fn param_sets(first_line: &str) -> Vec<Options> {
-    let Some(j) = first_line.strip_prefix("# filterOptions:") else { return vec![Options::new()] };
+    let Some(j) = first_line.strip_prefix("# filterOptions:") else {
+        return vec![Options::new()];
+    };
     let v: Value = serde_json::from_str(j.trim()).unwrap_or(Value::Null);
     let list = match v {
         Value::Array(a) => a,
@@ -28,7 +30,14 @@ fn param_sets(first_line: &str) -> Vec<Options> {
                 .map(|m| {
                     m.iter()
                         .filter(|(k, _)| !k.contains('.'))
-                        .map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())))
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                v.as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| v.to_string()),
+                            )
+                        })
                         .collect()
                 })
                 .unwrap_or_default()
@@ -48,8 +57,12 @@ fn constraint_holds(c: &str, name: &str, opts: &Options) -> bool {
     let rhs = rhs.trim_matches(|ch| ch == '\'' || ch == '"');
     let actual: Option<String> = if lhs == "name" {
         Some(name.to_string())
-    } else if let Some(k) = lhs.strip_prefix("opts.get(").and_then(|x| x.strip_suffix(')')) {
-        opts.get(k.trim_matches(|ch| ch == '\'' || ch == '"')).cloned()
+    } else if let Some(k) = lhs
+        .strip_prefix("opts.get(")
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        opts.get(k.trim_matches(|ch| ch == '\'' || ch == '"'))
+            .cloned()
     } else {
         return true;
     };
@@ -70,7 +83,9 @@ struct Stats {
 type Segment<'a> = (Vec<Options>, Vec<(usize, &'a str)>);
 
 fn run_file(cfg: &ConfigDir, path: &Path, name: &str, st: &mut Stats) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
     // a `# filterOptions:` line applies to the lines after it, up to the next such line
     let mut segments: Vec<Segment> = vec![(vec![Options::new()], vec![])];
     for (n, line) in text.lines().enumerate() {
@@ -87,13 +102,24 @@ fn run_file(cfg: &ConfigDir, path: &Path, name: &str, st: &mut Stats) {
     }
 }
 
-fn run_segment(cfg: &ConfigDir, name: &str, params: &Options, lines: &[(usize, &str)], st: &mut Stats) {
+fn run_segment(
+    cfg: &ConfigDir,
+    name: &str,
+    params: &Options,
+    lines: &[(usize, &str)],
+    st: &mut Stats,
+) {
     {
         let def = match FilterDef::load(cfg, name, params) {
             Ok(d) => d,
             Err(e) => {
                 // some sample logs belong to filters that only exist in fail2ban's test suite
-                if cfg.root.join("filter.d").join(format!("{name}.conf")).exists() {
+                if cfg
+                    .root
+                    .join("filter.d")
+                    .join(format!("{name}.conf"))
+                    .exists()
+                {
                     st.failures.push(format!("{name}: cannot load filter: {e}"));
                 }
                 return;
@@ -135,7 +161,9 @@ fn run_segment(cfg: &ConfigDir, name: &str, params: &Options, lines: &[(usize, &
                 }
             }
             st.total += 1;
-            let out = if params.get("logtype").is_some_and(|t| t == "journal") && exp.get("time").is_none() {
+            let out = if params.get("logtype").is_some_and(|t| t == "journal")
+                && exp.get("time").is_none()
+            {
                 // journal entries arrive with their own timestamp, so nothing is detected in the text
                 filter.process_line_at(line, NOW as f64, NOW)
             } else {
@@ -168,7 +196,9 @@ fn run_segment(cfg: &ConfigDir, name: &str, params: &Options, lines: &[(usize, &
             }
             match problem {
                 None => st.ok += 1,
-                Some(p) => st.failures.push(format!("{name}:{} {p}\n    {line}", n + 1)),
+                Some(p) => st
+                    .failures
+                    .push(format!("{name}:{} {p}\n    {line}", n + 1)),
             }
         }
     }
@@ -178,7 +208,11 @@ fn run_segment(cfg: &ConfigDir, name: &str, params: &Options, lines: &[(usize, &
 fn replay_fail2ban_samples() {
     let cfg = ConfigDir::new(root().join("config"));
     let logs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/logs");
-    let mut st = Stats { total: 0, ok: 0, failures: vec![] };
+    let mut st = Stats {
+        total: 0,
+        ok: 0,
+        failures: vec![],
+    };
     let mut names: Vec<_> = std::fs::read_dir(&logs)
         .unwrap()
         .filter_map(|e| e.ok())
@@ -195,6 +229,9 @@ fn replay_fail2ban_samples() {
         println!("FAIL {f}");
     }
     println!("failure count: {}", st.failures.len());
-    let min: f64 = std::env::var("OXGUARD_MIN_PARITY").ok().and_then(|v| v.parse().ok()).unwrap_or(99.0);
+    let min: f64 = std::env::var("OXGUARD_MIN_PARITY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(99.0);
     assert!(pct >= min, "parity {pct:.1}% below required {min}%");
 }

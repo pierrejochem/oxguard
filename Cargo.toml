@@ -7,6 +7,11 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 rust-version = "1.80"
+repository = "https://github.com/pierrejochem/oxguard"
+homepage = "https://pierrejochem.github.io/oxguard/"
+readme = "README.md"
+keywords = ["fail2ban", "intrusion-prevention", "firewall", "security", "dashboard"]
+categories = ["command-line-utilities", "network-programming"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

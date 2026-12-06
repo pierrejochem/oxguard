@@ -53,13 +53,19 @@ pub struct Db {
 }
 
 fn int(r: &Row, i: usize) -> i64 {
-    r.get_value(i).ok().and_then(|v| v.as_integer().copied()).unwrap_or(0)
+    r.get_value(i)
+        .ok()
+        .and_then(|v| v.as_integer().copied())
+        .unwrap_or(0)
 }
 fn opt_int(r: &Row, i: usize) -> Option<i64> {
     r.get_value(i).ok().and_then(|v| v.as_integer().copied())
 }
 fn text(r: &Row, i: usize) -> String {
-    r.get_value(i).ok().and_then(|v| v.as_text().cloned()).unwrap_or_default()
+    r.get_value(i)
+        .ok()
+        .and_then(|v| v.as_text().cloned())
+        .unwrap_or_default()
 }
 
 impl Db {
@@ -93,7 +99,13 @@ impl Db {
         self.conn
             .execute(
                 "INSERT INTO events(ts,kind,jail,ip,message) VALUES(?1,?2,?3,?4,?5)",
-                params![e.ts, e.kind.clone(), e.jail.clone(), e.ip.clone(), e.message.clone()],
+                params![
+                    e.ts,
+                    e.kind.clone(),
+                    e.jail.clone(),
+                    e.ip.clone(),
+                    e.message.clone()
+                ],
             )
             .await?;
         Ok(())
@@ -162,7 +174,10 @@ impl Db {
     pub async fn ban_count(&self, jail: &str, ip: IpAddr) -> Result<u32> {
         let mut rows = self
             .conn
-            .query("SELECT COUNT(*) FROM bans WHERE jail=?1 AND ip=?2", params![jail.to_string(), ip.to_string()])
+            .query(
+                "SELECT COUNT(*) FROM bans WHERE jail=?1 AND ip=?2",
+                params![jail.to_string(), ip.to_string()],
+            )
             .await?;
         Ok(match rows.next().await? {
             Some(r) => u32::try_from(int(&r, 0)).unwrap_or(0),
@@ -176,10 +191,19 @@ impl Db {
         let start = now - window;
         let first = start - start.rem_euclid(step);
         let n = (window / step) + 2;
-        let mut pts: Vec<Point> = (0..n).map(|i| Point { t: first + i * step, failures: 0, bans: 0 }).collect();
+        let mut pts: Vec<Point> = (0..n)
+            .map(|i| Point {
+                t: first + i * step,
+                failures: 0,
+                bans: 0,
+            })
+            .collect();
         let mut rows = self
             .conn
-            .query("SELECT ts, kind FROM events WHERE ts>=?1 AND (kind='failure' OR kind='ban')", params![start])
+            .query(
+                "SELECT ts, kind FROM events WHERE ts>=?1 AND (kind='failure' OR kind='ban')",
+                params![start],
+            )
             .await?;
         while let Some(r) = rows.next().await? {
             let ts = int(&r, 0);
@@ -209,9 +233,18 @@ impl Db {
             .await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
-            out.push(Top { ip: text(&r, 0), failures: int(&r, 1), bans: int(&r, 2), last_seen: int(&r, 3) });
+            out.push(Top {
+                ip: text(&r, 0),
+                failures: int(&r, 1),
+                bans: int(&r, 2),
+                last_seen: int(&r, 3),
+            });
         }
-        out.sort_by(|a, b| b.failures.cmp(&a.failures).then(b.last_seen.cmp(&a.last_seen)));
+        out.sort_by(|a, b| {
+            b.failures
+                .cmp(&a.failures)
+                .then(b.last_seen.cmp(&a.last_seen))
+        });
         out.truncate(limit);
         Ok(out)
     }
@@ -220,11 +253,20 @@ impl Db {
     pub async fn recent_events(&self, limit: usize) -> Result<Vec<Event>> {
         let mut rows = self
             .conn
-            .query("SELECT ts,kind,jail,ip,message FROM events ORDER BY ts DESC, id DESC LIMIT ?1", params![limit as i64])
+            .query(
+                "SELECT ts,kind,jail,ip,message FROM events ORDER BY ts DESC, id DESC LIMIT ?1",
+                params![limit as i64],
+            )
             .await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
-            out.push(Event { ts: int(&r, 0), kind: text(&r, 1), jail: text(&r, 2), ip: text(&r, 3), message: text(&r, 4) });
+            out.push(Event {
+                ts: int(&r, 0),
+                kind: text(&r, 1),
+                jail: text(&r, 2),
+                ip: text(&r, 3),
+                message: text(&r, 4),
+            });
         }
         Ok(out)
     }
@@ -232,9 +274,21 @@ impl Db {
     /// Delete history older than `age` seconds.
     pub async fn purge(&self, now: i64, age: i64) -> Result<()> {
         let cutoff = now - age;
-        self.conn.execute("DELETE FROM events WHERE ts<?1", params![cutoff]).await?;
-        self.conn.execute("DELETE FROM bans WHERE unbanned_at IS NOT NULL AND unbanned_at<?1", params![cutoff]).await?;
-        self.conn.execute("DELETE FROM bans WHERE expires_at IS NOT NULL AND expires_at<?1", params![cutoff]).await?;
+        self.conn
+            .execute("DELETE FROM events WHERE ts<?1", params![cutoff])
+            .await?;
+        self.conn
+            .execute(
+                "DELETE FROM bans WHERE unbanned_at IS NOT NULL AND unbanned_at<?1",
+                params![cutoff],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "DELETE FROM bans WHERE expires_at IS NOT NULL AND expires_at<?1",
+                params![cutoff],
+            )
+            .await?;
         Ok(())
     }
 }
@@ -244,13 +298,26 @@ mod tests {
     use super::*;
 
     fn ev(ts: i64, kind: &str, ip: &str) -> Event {
-        Event { ts, kind: kind.into(), jail: "sshd".into(), ip: ip.into(), message: String::new() }
+        Event {
+            ts,
+            kind: kind.into(),
+            jail: "sshd".into(),
+            ip: ip.into(),
+            message: String::new(),
+        }
     }
 
     #[tokio::test]
     async fn roundtrip_and_stats() {
         let db = Db::memory().await.unwrap();
-        let b = Ban { jail: "sshd".into(), ip: "192.0.2.1".parse().unwrap(), banned_at: 100, expires_at: Some(700), failures: 3, matches: vec!["m".into()] };
+        let b = Ban {
+            jail: "sshd".into(),
+            ip: "192.0.2.1".parse().unwrap(),
+            banned_at: 100,
+            expires_at: Some(700),
+            failures: 3,
+            matches: vec!["m".into()],
+        };
         db.add_ban(&b).await.unwrap();
         assert_eq!(db.active_bans(200).await.unwrap(), vec![b.clone()]);
         assert!(db.active_bans(800).await.unwrap().is_empty());
@@ -275,7 +342,14 @@ mod tests {
     #[tokio::test]
     async fn permanent_ban_roundtrips() {
         let db = Db::memory().await.unwrap();
-        let b = Ban { jail: "j".into(), ip: "2001:db8::1".parse().unwrap(), banned_at: 1, expires_at: None, failures: 1, matches: vec![] };
+        let b = Ban {
+            jail: "j".into(),
+            ip: "2001:db8::1".parse().unwrap(),
+            banned_at: 1,
+            expires_at: None,
+            failures: 1,
+            matches: vec![],
+        };
         db.add_ban(&b).await.unwrap();
         assert_eq!(db.active_bans(i64::MAX / 4).await.unwrap(), vec![b]);
     }

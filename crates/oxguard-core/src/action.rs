@@ -26,7 +26,11 @@ impl Runner for ShellRunner {
         if out.status.success() {
             Ok(())
         } else {
-            Err(format!("exit {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim()))
+            Err(format!(
+                "exit {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
         }
     }
 }
@@ -51,17 +55,27 @@ impl Action {
         let (name, params) = parse_spec(spec)?;
         let ini = cfg.read_layered("action.d", &name)?;
         if !ini.has_section("Definition") {
-            return Err(Error::NotFound { kind: "action", name });
+            return Err(Error::NotFound {
+                kind: "action",
+                name,
+            });
         }
         let mut combined = ini.clone();
         if let Some(init) = ini.sections.get("Init").cloned() {
-            combined.sections.entry("Definition".into()).or_default().extend(init);
+            combined
+                .sections
+                .entry("Definition".into())
+                .or_default()
+                .extend(init);
         }
         let build = |family: Option<&str>| -> Result<Options> {
             let mut c = combined.clone();
             if let Some(f) = family {
                 if let Some(over) = ini.sections.get(&format!("Init?family={f}")).cloned() {
-                    c.sections.entry("Definition".into()).or_default().extend(over);
+                    c.sections
+                        .entry("Definition".into())
+                        .or_default()
+                        .extend(over);
                 }
             }
             let mut extra = jail_tags.clone();
@@ -78,17 +92,28 @@ impl Action {
             }
             Ok(o)
         };
-        Ok(Action { name, v4: build(Some("inet4"))?, v6: build(Some("inet6"))? })
+        Ok(Action {
+            name,
+            v4: build(Some("inet4"))?,
+            v6: build(Some("inet6"))?,
+        })
     }
 
     fn render(&self, key: &str, ban: Option<&Ban>) -> Result<Option<String>> {
         let ip = ban.map(|b| b.ip);
-        let mut tags = if matches!(ip, Some(IpAddr::V6(_))) { self.v6.clone() } else { self.v4.clone() };
+        let mut tags = if matches!(ip, Some(IpAddr::V6(_))) {
+            self.v6.clone()
+        } else {
+            self.v4.clone()
+        };
         if let Some(b) = ban {
             tags.insert("ip".into(), b.ip.to_string());
             tags.insert("failures".into(), b.failures.to_string());
             tags.insert("time".into(), b.banned_at.to_string());
-            tags.insert("family".into(), if b.ip.is_ipv4() { "inet4" } else { "inet6" }.into());
+            tags.insert(
+                "family".into(),
+                if b.ip.is_ipv4() { "inet4" } else { "inet6" }.into(),
+            );
             tags.insert("matches".into(), shell_quote(&b.matches.join("\n")));
             tags.insert("jail".into(), b.jail.clone());
             if let Some(e) = b.expires_at {
@@ -103,7 +128,9 @@ impl Action {
 
     fn exec(&self, runner: &dyn Runner, key: &str, ban: Option<&Ban>) -> Result<()> {
         if let Some(cmd) = self.render(key, ban)? {
-            runner.run(&cmd).map_err(|e| Error::config(format!("action {} {key}: {e}", self.name)))?;
+            runner
+                .run(&cmd)
+                .map_err(|e| Error::config(format!("action {} {key}: {e}", self.name)))?;
         }
         Ok(())
     }
@@ -149,7 +176,14 @@ mod tests {
     }
 
     fn ban(ip: &str) -> Ban {
-        Ban { jail: "sshd".into(), ip: ip.parse().unwrap(), banned_at: 1000, expires_at: Some(1600), failures: 5, matches: vec!["x'y".into()] }
+        Ban {
+            jail: "sshd".into(),
+            ip: ip.parse().unwrap(),
+            banned_at: 1000,
+            expires_at: Some(1600),
+            failures: 5,
+            matches: vec!["x'y".into()],
+        }
     }
 
     #[test]

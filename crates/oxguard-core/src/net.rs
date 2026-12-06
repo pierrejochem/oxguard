@@ -10,7 +10,11 @@ pub fn parse_ip(s: &str) -> Option<IpAddr> {
         return Some(ip);
     }
     let parts: Vec<&str> = s.split('.').collect();
-    if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit())) {
+    if parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    {
         let mut o = [0u8; 4];
         for (i, p) in parts.iter().enumerate() {
             o[i] = p.parse::<u16>().ok().filter(|v| *v <= 255)? as u8;
@@ -31,7 +35,10 @@ impl IpNet {
     /// Parse `1.2.3.4`, `10.0.0.0/8`, `10.0.0.0/255.0.0.0` or `2001:db8::/32`.
     pub fn parse(s: &str) -> Result<IpNet> {
         let s = s.trim();
-        let bad = || Error::Invalid { what: "network", detail: s.to_string() };
+        let bad = || Error::Invalid {
+            what: "network",
+            detail: s.to_string(),
+        };
         let (a, p) = match s.split_once('/') {
             Some((a, p)) => (a, Some(p)),
             None => (s, None),
@@ -63,19 +70,37 @@ impl IpNet {
     /// Whether `ip` falls inside this network.
     pub fn contains(&self, ip: IpAddr) -> bool {
         match (self.addr, ip) {
-            (IpAddr::V4(n), IpAddr::V4(i)) => mask4(self.prefix) & u32::from(n) == mask4(self.prefix) & u32::from(i),
-            (IpAddr::V6(n), IpAddr::V6(i)) => mask6(self.prefix) & u128::from(n) == mask6(self.prefix) & u128::from(i),
-            (IpAddr::V4(n), IpAddr::V6(i)) => i.to_ipv4_mapped().is_some_and(|m| IpNet { addr: IpAddr::V4(n), prefix: self.prefix }.contains(IpAddr::V4(m))),
+            (IpAddr::V4(n), IpAddr::V4(i)) => {
+                mask4(self.prefix) & u32::from(n) == mask4(self.prefix) & u32::from(i)
+            }
+            (IpAddr::V6(n), IpAddr::V6(i)) => {
+                mask6(self.prefix) & u128::from(n) == mask6(self.prefix) & u128::from(i)
+            }
+            (IpAddr::V4(n), IpAddr::V6(i)) => i.to_ipv4_mapped().is_some_and(|m| {
+                IpNet {
+                    addr: IpAddr::V4(n),
+                    prefix: self.prefix,
+                }
+                .contains(IpAddr::V4(m))
+            }),
             _ => false,
         }
     }
 }
 
 fn mask4(p: u8) -> u32 {
-    if p == 0 { 0 } else { u32::MAX << (32 - u32::from(p)) }
+    if p == 0 {
+        0
+    } else {
+        u32::MAX << (32 - u32::from(p))
+    }
 }
 fn mask6(p: u8) -> u128 {
-    if p == 0 { 0 } else { u128::MAX << (128 - u32::from(p)) }
+    if p == 0 {
+        0
+    } else {
+        u128::MAX << (128 - u32::from(p))
+    }
 }
 
 /// Parse an IPv6 literal helper kept for tests.
@@ -102,6 +127,8 @@ mod tests {
         let m = IpNet::parse("192.168.0.0/255.255.0.0").unwrap();
         assert!(m.contains("192.168.9.9".parse().unwrap()));
         assert!(IpNet::parse("10.0.0.0/33").is_err());
-        assert!(IpNet::parse("2001:db8::/32").unwrap().contains("2001:db8::5".parse().unwrap()));
+        assert!(IpNet::parse("2001:db8::/32")
+            .unwrap()
+            .contains("2001:db8::5".parse().unwrap()));
     }
 }

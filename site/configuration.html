@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oxguard configuration: jails, filters, ignoreip</title>
+<meta name="description" content="Configure oxguard: .conf/.local/.d layering, enabling a jail, ignoreip, ignorecommand, ban time increment, multi-line filters, actions and reload.">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1726">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://pierrejochem.github.io/oxguard/configuration.html">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="oxguard">
+<meta property="og:locale" content="en_US">
+<meta property="og:type" content="article">
+<meta property="og:title" content="oxguard configuration: jails, filters, ignoreip">
+<meta property="og:description" content="Configure oxguard: .conf/.local/.d layering, enabling a jail, ignoreip, ignorecommand, ban time increment, multi-line filters, actions and reload.">
+<meta property="og:url" content="https://pierrejochem.github.io/oxguard/configuration.html">
+<meta property="og:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="oxguard configuration: jails, filters, ignoreip">
+<meta name="twitter:description" content="Configure oxguard: .conf/.local/.d layering, enabling a jail, ignoreip, ignorecommand, ban time increment, multi-line filters, actions and reload.">
+<meta name="twitter:image" content="https://pierrejochem.github.io/oxguard/img/og-image.png">
+<meta name="twitter:image:alt" content="oxguard logo with the tagline: fail2ban, rewritten in Rust, with a management dashboard">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">{
+ "@context": "https://schema.org",
+ "@type": "BreadcrumbList",
+ "itemListElement": [
+  {
+   "@type": "ListItem",
+   "position": 1,
+   "name": "oxguard",
+   "item": "https://pierrejochem.github.io/oxguard/"
+  },
+  {
+   "@type": "ListItem",
+   "position": 2,
+   "name": "Configuration",
+   "item": "https://pierrejochem.github.io/oxguard/configuration.html"
+  }
+ ]
+}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+<div class="wrap">
+<a class="brand" href="index.html" aria-label="oxguard home"><picture><source media="(prefers-color-scheme: light)" srcset="img/logo-light.svg"><img src="img/logo.svg" width="108" height="32" alt="oxguard"></picture></a>
+<nav class="nav" aria-label="Main"><ul><li><a href="index.html">Home</a></li><li><a href="install.html">Install</a></li><li><a href="configuration.html" aria-current="page">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating</a></li><li><a href="security.html">Security</a></li><li><a href="https://github.com/pierrejochem/oxguard">GitHub</a></li></ul></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="wrap">
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="index.html">oxguard</a></li><li><span aria-current="page">Configuration</span></li></ol></nav>
+<header class="page-head"><h1>Configure oxguard</h1><p class="lead">oxguard reads fail2ban's configuration format. Layer your own <code>.local</code> files on top, enable jails, and reload.</p></header>
+<h2 id="layering">Config layering</h2>
+<p class="prose">oxguard uses fail2ban's layout. For each of <code>jail</code>, <code>fail2ban</code>, and every file in <code>filter.d/</code> and <code>action.d/</code>, it reads the files in this order. Later files override earlier ones.</p>
+<ol class="prose"><li><code>name.conf</code></li><li><code>name.local</code></li><li><code>name.d/*.conf</code></li><li><code>name.d/*.local</code></li></ol>
+<p class="prose">Never edit the shipped <code>.conf</code> files. Put your changes in <code>.local</code> files, so a package upgrade does not overwrite them. Values can reference each other with <code>%(name)s</code>, files can pull in others with <code>[INCLUDES]</code>, and action and filter text can use <code>&lt;tags&gt;</code>.</p>
+
+<h2 id="enable-jail">Enable a jail</h2>
+<p class="prose">Jails are off unless they say <code>enabled = true</code>. Create <code>/etc/oxguard/jail.d/sshd.local</code>:</p>
+<div class="codeblock has-cap"><div class="cap">/etc/oxguard/jail.d/sshd.local</div><pre tabindex="0"><code>[sshd]
+enabled = true
+maxretry = 5
+findtime = 10m
+bantime = 1h
+</code></pre></div>
+<p class="prose">Check it, then reload:</p>
+<div class="codeblock"><pre tabindex="0"><code>oxguard -c /etc/oxguard check
+curl -X POST -H &quot;Authorization: Bearer $(sudo cat /var/lib/oxguard/token)&quot; http://127.0.0.1:8710/api/v1/reload
+</code></pre></div>
+<p class="prose">A reload restarts running jails: firewall rules are flushed and active bans are restored from the database.</p>
+
+<h2 id="dashboard-editing">Edit in the dashboard</h2>
+<p class="prose">The <a href="dashboard.html">Configuration view</a> edits jails and global settings without a text editor. oxguard validates every change before it writes it. Jail changes go to <code>jail.d/&lt;name&gt;.local</code> and global settings go to <code>fail2ban.d/oxguard.local</code>, so your own files stay untouched.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/config-sshd-light.webp"><img src="img/config-sshd-dark.webp" width="1440" height="1652" alt="oxguard Configuration view showing the sshd jail with its options, a validate button and a reload button" loading="lazy" decoding="async"></picture><figcaption>The Configuration view with the sshd jail open. Screenshot with demo data.</figcaption></figure>
+
+<h2 id="ignoreip">Never ban trusted addresses: ignoreip</h2>
+<p class="prose"><code>ignoreip</code> lists addresses and CIDR networks that are never banned. Separate entries with spaces, commas or new lines.</p>
+<div class="codeblock has-cap"><div class="cap">/etc/oxguard/jail.d/defaults.local</div><pre tabindex="0"><code>[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 192.168.1.0/24 203.0.113.7
+</code></pre></div>
+<p class="prose">DNS names in <code>ignoreip</code> are not resolved, entries that point to a file are not read, and <code>ignoreself</code> is not evaluated.</p>
+
+<h2 id="ignorecommand">ignorecommand</h2>
+<p class="prose">For rules that a list cannot express, <code>ignorecommand</code> runs a command for each candidate address. oxguard runs it through <code>sh -c</code> and substitutes <code>&lt;ip&gt;</code>. Exit status 0 means "ignore this address". The result is cached for 60 seconds.</p>
+<div class="codeblock has-cap"><div class="cap">/etc/oxguard/jail.d/sshd.local</div><pre tabindex="0"><code>[sshd]
+ignorecommand = /usr/local/bin/is-trusted &lt;ip&gt;
+</code></pre></div>
+
+<h2 id="bantime-increment">Ban time increment</h2>
+<p class="prose">Repeat offenders can get longer bans. Turn on <code>bantime.increment</code>, scale it with <code>bantime.factor</code> and cap it with <code>bantime.maxtime</code>. A negative <code>bantime</code> bans permanently.</p>
+<div class="codeblock has-cap"><div class="cap">/etc/oxguard/jail.d/defaults.local</div><pre tabindex="0"><code>[DEFAULT]
+bantime = 10m
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 5w
+</code></pre></div>
+
+<h2 id="filters">Filters and multi-line matching</h2>
+<p class="prose">Filters live in <code>filter.d/</code> and support <code>&lt;HOST&gt;</code>, <code>&lt;F-*&gt;</code> tags, <code>prefregex</code>, <code>ignoreregex</code>, <code>datepattern</code> and alternation groups. For failures that span several lines, set <code>maxlines</code> and use <code>mlfid</code> to correlate lines. Date detection covers the default templates, EPOCH, TAI64N, <code>{DATE}</code> and <code>{^LN-BEG}</code>.</p>
+<p class="prose">Test a filter against a real log before you rely on it:</p>
+<div class="codeblock"><pre tabindex="0"><code>oxguard -c /etc/oxguard regex sshd /var/log/auth.log
+</code></pre></div>
+<p class="prose">The <a href="dashboard.html">Filter tester</a> in the dashboard does the same with a live preview. Regexes run on <code>fancy-regex</code> with a backtracking limit of 2 million, because stock filters use lookarounds, backreferences and conditionals.</p>
+
+<h2 id="actions">Actions</h2>
+<p class="prose">Actions come from <code>action.d/</code>: iptables, nftables and the other stock fail2ban actions. oxguard runs their commands with <code>sh -c</code>. Commands receive only validated IP addresses, and free text such as matched log lines is shell-quoted. <code>actioncheck</code>, <code>actionflush</code>, <code>actionreload</code> and <code>norestored</code> are not run.</p>
+
+<h2 id="backends">Backends</h2>
+<p class="prose">The default backend polls log files and survives log rotation. Set <code>backend = systemd</code> to read the journal, which oxguard does through <code>journalctl -f</code>.</p>
+
+<h2 id="reload">Reload</h2>
+<p class="prose">Send <code>POST /api/v1/reload</code>, or use the reload button in the dashboard. A reload restarts running jails.</p>
+
+</div>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<div><p><strong>oxguard</strong></p><p>fail2ban rewritten in Rust, with a built-in dashboard. Licensed GPL-2.0-or-later, like fail2ban.</p></div>
+<div><h2>Documentation</h2><ul><li><a href="install.html">Install</a></li><li><a href="configuration.html">Configuration</a></li><li><a href="dashboard.html">Dashboard and API</a></li><li><a href="migrating.html">Migrating from fail2ban</a></li><li><a href="security.html">Security</a></li></ul></div>
+<div><h2>Project</h2><ul><li><a href="https://github.com/pierrejochem/oxguard">Source on GitHub</a></li><li><a href="https://github.com/pierrejochem/oxguard/releases">Releases</a></li><li><a href="https://github.com/pierrejochem/oxguard/security/policy">Security policy</a></li><li><a href="https://github.com/pierrejochem/oxguard/issues">Issues</a></li></ul></div>
+</div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

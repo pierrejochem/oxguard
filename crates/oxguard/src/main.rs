@@ -14,7 +14,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "oxguard", version, about = "Block the brute force. See it happen.")]
+#[command(
+    name = "oxguard",
+    version,
+    about = "Block the brute force. See it happen."
+)]
 struct Cli {
     /// Configuration directory (default: /etc/oxguard, else /etc/fail2ban).
     #[arg(short, long, global = true)]
@@ -53,7 +57,11 @@ enum Cmd {
 
 fn config_dir(arg: &Option<String>) -> String {
     arg.clone().unwrap_or_else(|| {
-        if std::path::Path::new("/etc/oxguard").is_dir() { "/etc/oxguard".into() } else { "/etc/fail2ban".into() }
+        if std::path::Path::new("/etc/oxguard").is_dir() {
+            "/etc/oxguard".into()
+        } else {
+            "/etc/fail2ban".into()
+        }
     })
 }
 
@@ -71,9 +79,14 @@ fn load_token(path: &PathBuf) -> std::io::Result<String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    use std::os::unix::fs::OpenOptionsExt;
     use std::io::Write;
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
     f.write_all(token.as_bytes())?;
     Ok(token)
 }
@@ -85,7 +98,12 @@ async fn main() {
     let code = match cli.cmd {
         Cmd::Check => check(&dir),
         Cmd::Regex { filter, logfile } => regex(&dir, &filter, &logfile),
-        Cmd::Run { listen, db, token_file, dry_run } => run(&dir, &listen, db, &token_file, dry_run).await,
+        Cmd::Run {
+            listen,
+            db,
+            token_file,
+            dry_run,
+        } => run(&dir, &listen, db, &token_file, dry_run).await,
     };
     std::process::exit(code);
 }
@@ -115,7 +133,9 @@ fn check(dir: &str) -> i32 {
 
 fn regex(dir: &str, filter: &str, logfile: &PathBuf) -> i32 {
     let cfg = ConfigDir::new(dir);
-    let mut f = match FilterDef::load(&cfg, filter, &Options::new()).and_then(|d| Filter::compile(d, UseDns::Raw)) {
+    let mut f = match FilterDef::load(&cfg, filter, &Options::new())
+        .and_then(|d| Filter::compile(d, UseDns::Raw))
+    {
         Ok(f) => f,
         Err(e) => {
             eprintln!("error: {e}");
@@ -143,7 +163,10 @@ fn regex(dir: &str, filter: &str, logfile: &PathBuf) -> i32 {
             Outcome::NoMatch => {}
         }
     }
-    println!("Lines: {lines} lines, {ignored} ignored, {matched} matched, {} missed", lines - matched - ignored);
+    println!(
+        "Lines: {lines} lines, {ignored} ignored, {matched} matched, {} missed",
+        lines - matched - ignored
+    );
     let mut top: Vec<_> = hosts.into_iter().collect();
     top.sort_by_key(|t| std::cmp::Reverse(t.1));
     for (h, n) in top.into_iter().take(20) {
@@ -152,19 +175,34 @@ fn regex(dir: &str, filter: &str, logfile: &PathBuf) -> i32 {
     0
 }
 
-async fn run(dir: &str, listen: &str, db: Option<String>, token_file: &PathBuf, dry_run: bool) -> i32 {
-    let token = match std::env::var("OXGUARD_TOKEN").ok().filter(|t| t.len() >= 16) {
+async fn run(
+    dir: &str,
+    listen: &str,
+    db: Option<String>,
+    token_file: &PathBuf,
+    dry_run: bool,
+) -> i32 {
+    let token = match std::env::var("OXGUARD_TOKEN")
+        .ok()
+        .filter(|t| t.len() >= 16)
+    {
         Some(t) => t,
         None => match load_token(token_file) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("cannot read or create token file {}: {e}", token_file.display());
+                eprintln!(
+                    "cannot read or create token file {}: {e}",
+                    token_file.display()
+                );
                 return 1;
             }
         },
     };
-    let runner: Arc<dyn oxguard_core::action::Runner> =
-        if dry_run { Arc::new(engine::DryRunner) } else { Arc::new(ShellRunner) };
+    let runner: Arc<dyn oxguard_core::action::Runner> = if dry_run {
+        Arc::new(engine::DryRunner)
+    } else {
+        Arc::new(ShellRunner)
+    };
     let engine = match engine::Engine::new(dir, db.as_deref(), runner).await {
         Ok(e) => e,
         Err(e) => {
@@ -173,7 +211,10 @@ async fn run(dir: &str, listen: &str, db: Option<String>, token_file: &PathBuf, 
         }
     };
     engine.start_enabled().await;
-    let app = web::App { engine: engine.clone(), token: Arc::new(token) };
+    let app = web::App {
+        engine: engine.clone(),
+        token: Arc::new(token),
+    };
     let listener = match tokio::net::TcpListener::bind(listen).await {
         Ok(l) => l,
         Err(e) => {
@@ -181,11 +222,18 @@ async fn run(dir: &str, listen: &str, db: Option<String>, token_file: &PathBuf, 
             return 1;
         }
     };
-    eprintln!("oxguard {} listening on http://{listen} (API token in {})", env!("CARGO_PKG_VERSION"), token_file.display());
+    eprintln!(
+        "oxguard {} listening on http://{listen} (API token in {})",
+        env!("CARGO_PKG_VERSION"),
+        token_file.display()
+    );
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    if let Err(e) = axum::serve(listener, web::router(app)).with_graceful_shutdown(shutdown).await {
+    if let Err(e) = axum::serve(listener, web::router(app))
+        .with_graceful_shutdown(shutdown)
+        .await
+    {
         eprintln!("server error: {e}");
     }
     engine.shutdown().await;
