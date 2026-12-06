@@ -289,7 +289,7 @@ fn regex_err(src: &str, e: fancy_regex::Error) -> Error {
     }
 }
 
-fn decode(caps: &fancy_regex::Captures<'_>, now: i64) -> Option<f64> {
+fn decode(caps: &fancy_regex::Captures<'_, str>, now: i64) -> Option<f64> {
     let get = |n: &str| caps.name(n).map(|m| m.as_str().trim().to_string());
     let local_now = Local.timestamp_opt(now, 0).single()?;
     let mut had_year = true;
