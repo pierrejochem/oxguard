@@ -8,7 +8,7 @@
 # Usage: sudo tests/integration/run.sh path/to/oxguard_<version>_amd64.deb
 set -Eeuo pipefail
 
-DEB="${1:?usage: $0 path/to/oxguard.deb}"
+DEB="$(realpath "${1:?usage: $0 path/to/oxguard.deb}")" # apt needs a path with a slash
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
 
 API="http://127.0.0.1:8710/api/v1"
@@ -54,6 +54,7 @@ assert "jail.conf missing" test -f /etc/oxguard/jail.conf
 assert "state dir must be 0700" test "$(stat -c %a /var/lib/oxguard)" = 700
 oxguard --version
 PKG_VERSION=$(dpkg-deb -f "$DEB" Version)
+PKG_VERSION=${PKG_VERSION%-*} # drop the package release suffix (0.1.0-1 -> 0.1.0)
 oxguard --version | grep -qF "$PKG_VERSION" || fail "oxguard --version is not $PKG_VERSION"
 
 step "Shipped configuration loads"
