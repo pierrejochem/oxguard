@@ -3,6 +3,8 @@
 # oxguard
 
 [![CI](https://github.com/pierrejochem/oxguard/actions/workflows/ci.yml/badge.svg)](https://github.com/pierrejochem/oxguard/actions/workflows/ci.yml)
+[![Integration (Ubuntu 24.04, 26.04)](https://github.com/pierrejochem/oxguard/actions/workflows/integration.yml/badge.svg)](https://github.com/pierrejochem/oxguard/actions/workflows/integration.yml)
+[![E2E (dashboard)](https://github.com/pierrejochem/oxguard/actions/workflows/e2e.yml/badge.svg)](https://github.com/pierrejochem/oxguard/actions/workflows/e2e.yml)
 [![Release](https://img.shields.io/github/v/release/pierrejochem/oxguard)](https://github.com/pierrejochem/oxguard/releases)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
 

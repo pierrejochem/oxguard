@@ -1,0 +1,42 @@
+name: Integration (Ubuntu)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Installs the .deb on each supported Ubuntu release and runs the real service:
+  # config loads, the filter matches, a brute force gets banned and unbanned.
+  integration:
+    name: integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: integration-${{ matrix.os }}
+      - run: cargo build --release --locked
+      - name: Package .deb
+        env:
+          ARCH: amd64
+        run: |
+          NFPM_VERSION=2.41.1
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar -xz nfpm
+          export VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          mkdir -p dist
+          ./nfpm package -p deb -f packaging/nfpm.yaml -t dist/
+      - name: Integration test
+        run: sudo tests/integration/run.sh dist/oxguard_*.deb
