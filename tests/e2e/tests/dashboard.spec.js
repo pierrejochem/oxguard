@@ -1,0 +1,139 @@
+// @ts-check
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DIR = process.env.E2E_DIR;
+const TOKEN = process.env.OXGUARD_TOKEN;
+const BAD_IP = '203.0.113.7'; // TEST-NET-3, never routable
+const QUIET_IP = '203.0.113.8'; // one failure, stays below maxretry
+
+const authLog = path.join(DIR, 'auth.log');
+const actionsLog = path.join(DIR, 'actions.log');
+
+function failureLine(ip, port) {
+  const d = new Date();
+  const mon = d.toLocaleString('en-US', { month: 'short' });
+  const day = String(d.getDate()).padStart(2, ' ');
+  const time = d.toTimeString().slice(0, 8);
+  return `${mon} ${day} ${time} e2ehost sshd[${1000 + port}]: Failed password for invalid user admin from ${ip} port ${port} ssh2\n`;
+}
+
+/** Open the dashboard with the API token already stored, like after the prompt. */
+async function signedIn(page, hash = '#/overview') {
+  await page.addInitScript((t) => sessionStorage.setItem('oxguard.token', t), TOKEN);
+  await page.goto('/' + hash);
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test('asks for the API token and accepts it', async ({ page }) => {
+  await page.goto('/');
+  const dialog = page.getByRole('dialog', { name: 'Token required' });
+  await expect(dialog).toBeVisible();
+  await expect(page.getByText('token needed')).toBeVisible();
+
+  await dialog.getByLabel('API token').fill('wrong-token-wrong-token-wrong-token');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('dialog', { name: 'Token required' })).toBeVisible();
+
+  await page.getByLabel('API token').fill(TOKEN);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  await expect(page.getByText('Jails active')).toBeVisible();
+
+  // the token lives in sessionStorage, so a reload stays signed in
+  await page.reload();
+  await expect(page.getByText('daemon running')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Token required' })).toHaveCount(0);
+});
+
+test('navigates every page without errors or foreign requests', async ({ page }) => {
+  const errors = [];
+  const foreign = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const origin = `http://127.0.0.1:${process.env.E2E_PORT}`;
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url()) && !r.url().startsWith(origin + '/')) foreign.push(r.url());
+  });
+
+  await signedIn(page);
+  for (const [name, hash] of [
+    ['Overview', 'overview'],
+    ['Jails', 'jails'],
+    ['Bans', 'bans'],
+    ['Filter tester', 'filters'],
+    ['Configuration', 'config'],
+    ['Settings', 'settings'],
+  ]) {
+    const link = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name });
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`#/${hash}$`));
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    await expect(link).toHaveAttribute('aria-current', 'page');
+  }
+  expect(foreign, 'the dashboard must not contact other hosts').toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('lists the e2e jail and opens its detail page', async ({ page }) => {
+  await signedIn(page, '#/jails');
+  const link = page.getByRole('link', { name: 'e2e', exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'e2e' })).toBeVisible();
+  await expect(page.getByText('No bans right now')).toBeVisible();
+});
+
+test('shows a brute force as a ban and unbans it from the UI', async ({ page }) => {
+  await signedIn(page, '#/bans');
+  await expect(page.getByText('No bans right now')).toBeVisible();
+
+  fs.appendFileSync(authLog, failureLine(QUIET_IP, 5001));
+  for (const port of [4001, 4002, 4003]) fs.appendFileSync(authLog, failureLine(BAD_IP, port));
+
+  const row = page.getByRole('row').filter({ hasText: BAD_IP });
+  await expect(async () => {
+    await page.reload();
+    await expect(row).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 45_000 });
+  await expect(row.getByRole('link', { name: 'e2e' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: QUIET_IP })).toHaveCount(0);
+  await expect.poll(() => fs.readFileSync(actionsLog, 'utf8')).toContain(`+${BAD_IP}`);
+
+  // search filter
+  await page.getByRole('searchbox').or(page.getByPlaceholder(/search|filter/i)).first().fill('198.51.100');
+  await expect(row).toHaveCount(0);
+  await page.getByRole('searchbox').or(page.getByPlaceholder(/search|filter/i)).first().fill('');
+  await expect(row).toBeVisible();
+
+  // unban, with the confirmation dialog
+  await page.getByRole('button', { name: `Unban ${BAD_IP} from e2e` }).click();
+  const dialog = page.getByRole('dialog', { name: `Unban ${BAD_IP}?` });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(row).toBeVisible();
+
+  await page.getByRole('button', { name: `Unban ${BAD_IP} from e2e` }).click();
+  await page.getByRole('dialog', { name: `Unban ${BAD_IP}?` }).getByRole('button', { name: 'Unban' }).click();
+  await expect(page.getByText(`Unbanned ${BAD_IP}.`)).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect.poll(() => fs.readFileSync(actionsLog, 'utf8')).toContain(`-${BAD_IP}`);
+});
+
+test('overview counts the ban and the filter tester matches ssh failures', async ({ page }) => {
+  await signedIn(page);
+  await expect(page.getByText('Jails active')).toBeVisible();
+  await expect(page.getByText(/1 bans in total/)).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Filter tester' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Filter tester' })).toBeVisible();
+  await page.locator('#ft-filter').selectOption('sshd');
+  await expect(page.locator('#ft-fail')).not.toHaveValue('');
+  await page.locator('#ft-lines').fill(
+    failureLine('198.51.100.9', 4444) + 'Dec  7 12:00:00 e2ehost sshd[1]: Accepted publickey for ci from 198.51.100.1 port 22 ssh2\n',
+  );
+  await page.getByRole('button', { name: 'Run test' }).click();
+  await expect(page.getByText('1 matched')).toBeVisible();
+  await expect(page.getByText('1 not matched')).toBeVisible();
+});

@@ -35,3 +35,8 @@ pgo-data/
 # local notes
 /docs/
 /dist/
+
+# e2e test output
+/tests/e2e/node_modules/
+/tests/e2e/test-results/
+/tests/e2e/playwright-report/
