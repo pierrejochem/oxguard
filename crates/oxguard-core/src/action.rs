@@ -176,9 +176,37 @@ impl Action {
             .and_then(|v| crate::jail::parse_bool(v))
             .unwrap_or(false)
     }
-    /// A fingerprint of everything that was rendered, to tell whether two loads are the same.
+    /// A fingerprint of what this action would run: every command rendered for a sample IPv4 and
+    /// IPv6 ban. Two loads with the same fingerprint run the same commands, so a jail whose
+    /// settings changed in ways an action never uses (say `maxretry`) keeps its firewall rules.
     pub fn fingerprint(&self) -> String {
-        format!("{}|{:?}|{:?}", self.name, self.v4, self.v6)
+        let sample = |ip: &str| Ban {
+            jail: "-".into(),
+            ip: ip.parse().expect("literal address"),
+            banned_at: 0,
+            expires_at: Some(600),
+            failures: 1,
+            matches: vec![],
+        };
+        let mut out = format!("{}|norestored={}", self.name, self.norestored());
+        for ban in [sample("192.0.2.1"), sample("2001:db8::1")] {
+            for key in [
+                "actionstart",
+                "actionstop",
+                "actioncheck",
+                "actionflush",
+                "actionreload",
+                "actionban",
+                "actionunban",
+            ] {
+                let r = match self.render(key, Some(&ban)) {
+                    Ok(v) => v.unwrap_or_default(),
+                    Err(e) => format!("error: {e}"),
+                };
+                out.push_str(&format!("\n{key}={r}"));
+            }
+        }
+        out
     }
     /// Run `actionstart`.
     pub fn start(&self, r: &dyn Runner) -> Result<()> {

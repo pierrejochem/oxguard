@@ -84,10 +84,10 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 
 - Ported: config layering and interpolation, filters (single and multi-line), date detection, ban logic, actions, polling and journal backends, Turso storage.
 - `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` (default on), `file:` entries and DNS names in `ignoreip` are evaluated; names are re-resolved every 10 minutes.
-- No `fail2ban-client` socket protocol; use the HTTP API. `[Init?...]` sections other than `family` are not implemented.
-- `actioncheck`, `actionflush`, `actionreload` and `norestored` are not run.
+- No `fail2ban-client` socket protocol; use the HTTP API. `[Init?option=value]` sections work for any option.
+- `actioncheck` runs before every ban and unban (on failure the action is stopped and started again), `actionflush` backs the flush endpoint, `actionreload` runs on reload, and `norestored` keeps restored bans from that action.
 - Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. On the 300k-line sshd benchmark oxguard takes 10.7 s with fat LTO and PGO, against 20.8 s for fail2ban-regex.
-- A reload restarts running jails: firewall rules are flushed and bans restored from the database.
+- A reload keeps running jails and their firewall rules: unchanged jails only get `actionreload`, jails with a new filter or new thresholds are swapped in place with their bans, and only jails whose actions changed are stopped and started again. A jail that fails to build keeps its old setup.
 - The journal backend shells out to `journalctl -o short-iso`.
 
 ## Layout
