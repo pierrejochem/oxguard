@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod failregex;
 pub mod filter;
+pub mod ignore;
 pub mod ini;
 pub mod jail;
 pub mod net;

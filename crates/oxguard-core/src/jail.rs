@@ -86,6 +86,8 @@ pub struct JailConfig {
     pub bantime: i64,
     /// Addresses and networks that are never banned.
     pub ignoreip: Vec<String>,
+    /// Ignore the host's own addresses (`ignoreself`, default on).
+    pub ignoreself: bool,
     /// Action specs.
     pub actions: Vec<String>,
     /// `usedns` mode.
@@ -101,12 +103,23 @@ pub struct JailConfig {
 }
 
 impl JailConfig {
-    /// Parse the networks in `ignoreip`.
+    /// Networks to ignore without touching the resolver: addresses, networks, `file:` entries and
+    /// the host's own addresses. DNS names are added later by [`JailConfig::ignore_nets_dns`].
     pub fn ignore_nets(&self) -> Vec<IpNet> {
-        self.ignoreip
-            .iter()
-            .filter_map(|s| IpNet::parse(s).ok())
-            .collect()
+        crate::ignore::resolve(
+            &self.ignoreip,
+            self.ignoreself,
+            &crate::ignore::SystemEnv { dns: false },
+        )
+    }
+
+    /// Like [`JailConfig::ignore_nets`], and DNS names in `ignoreip` are resolved (blocking).
+    pub fn ignore_nets_dns(&self) -> Vec<IpNet> {
+        crate::ignore::resolve(
+            &self.ignoreip,
+            self.ignoreself,
+            &crate::ignore::SystemEnv { dns: true },
+        )
     }
 
     pub fn from_options(name: &str, o: Options) -> Result<JailConfig> {
@@ -132,13 +145,11 @@ impl JailConfig {
             _ => Backend::Polling,
         };
         let ignoreip = get("ignoreip")
-            .map(|v| {
-                v.split([' ', ',', '\n'])
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
+            .map(|v| crate::ignore::split_entries(&v))
             .unwrap_or_default();
+        let ignoreself = get("ignoreself")
+            .and_then(|v| parse_bool(&v))
+            .unwrap_or(true);
         let actions = get("action")
             .map(|v| {
                 v.lines()
@@ -158,6 +169,7 @@ impl JailConfig {
             findtime: num("findtime", 600)?,
             bantime: num("bantime", 600)?,
             ignoreip,
+            ignoreself,
             actions,
             usedns: get("usedns").map_or(UseDns::Warn, |v| UseDns::parse(&v)),
             bantime_increment: get("bantime.increment")

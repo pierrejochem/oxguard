@@ -38,10 +38,22 @@ pub struct JailRt {
     state: Mutex<JailState>,
     actions: Vec<Action>,
     built: bool,
+    /// Everything the jail was built from (settings, filter definition, rendered actions); two
+    /// builds with the same fingerprint behave identically, so a reload leaves them alone.
+    fingerprint: String,
+    /// Fingerprint of the rendered actions alone: while it is unchanged the firewall rules stay.
+    action_fp: String,
     running: AtomicBool,
     stop: Mutex<Option<watch::Sender<bool>>>,
     lines: AtomicU64,
     ignore_cache: Mutex<std::collections::HashMap<IpAddr, (i64, bool)>>,
+}
+
+impl JailRt {
+    /// Whether the jail is started.
+    pub fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
 }
 
 /// Process-wide counters for `/metrics`.
@@ -118,9 +130,17 @@ pub fn build_jail(cfg: &ConfigDir, jc: JailConfig) -> Result<JailRt> {
         }
         actions.push(Action::load(cfg, spec, &tags)?);
     }
+    let action_fp = actions
+        .iter()
+        .map(Action::fingerprint)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let fingerprint = format!("{jc:?}\n{:?}\n{action_fp}", filter.def);
     Ok(JailRt {
         cfg: jc,
         built: true,
+        fingerprint,
+        action_fp,
         state: Mutex::new(JailState { filter, tracker }),
         actions,
         running: AtomicBool::new(false),
@@ -143,6 +163,8 @@ fn stub_jail(jc: JailConfig) -> JailRt {
     JailRt {
         cfg: jc,
         built: false,
+        fingerprint: String::new(),
+        action_fp: String::new(),
         state: Mutex::new(JailState { filter, tracker }),
         actions: vec![],
         running: AtomicBool::new(false),
@@ -272,13 +294,29 @@ impl Engine {
     }
 
     async fn run_actions(&self, jail: &Arc<JailRt>, what: &'static str, ban: Option<Ban>) {
+        self.run_actions_for(jail, what, ban, false).await;
+    }
+
+    /// Run one step on every action of `jail`. With `restored`, actions marked `norestored` are
+    /// skipped (the ban comes from the database, not from a fresh failure).
+    async fn run_actions_for(
+        &self,
+        jail: &Arc<JailRt>,
+        what: &'static str,
+        ban: Option<Ban>,
+        restored: bool,
+    ) {
         for a in &jail.actions {
+            if restored && a.norestored() {
+                continue;
+            }
             let (a, runner, ban) = (a.clone(), self.0.runner.clone(), ban.clone());
             let res = tokio::task::spawn_blocking(move || match (what, &ban) {
                 ("start", _) => a.start(&*runner),
                 ("stop", _) => a.stop(&*runner),
                 ("ban", Some(b)) => a.ban(&*runner, b),
                 ("unban", Some(b)) => a.unban(&*runner, b),
+                ("reload", _) => a.reload(&*runner),
                 _ => Ok(()),
             })
             .await;
@@ -330,8 +368,16 @@ impl Engine {
         self.run_actions(&j, "start", None).await;
         for b in restored.into_iter().filter(|b| b.jail == name) {
             lock(&j.state).tracker.restore(b.clone());
-            self.run_actions(&j, "ban", Some(b)).await;
+            self.run_actions_for(&j, "ban", Some(b), true).await;
         }
+        self.spawn_jail_tasks(&j);
+        self.emit("start", name, "", format!("jail {name} started"))
+            .await;
+        Ok(())
+    }
+
+    /// Start the log readers and the jail's event loop.
+    fn spawn_jail_tasks(&self, j: &Arc<JailRt>) {
         let (stop_tx, stop_rx) = watch::channel(false);
         *lock(&j.stop) = Some(stop_tx);
         let (tx, rx) = mpsc::channel::<String>(4096);
@@ -355,24 +401,27 @@ impl Engine {
         let eng = self.clone();
         let jr = j.clone();
         tokio::spawn(async move { eng.jail_loop(jr, rx, stop_rx).await });
-        self.emit("start", name, "", format!("jail {name} started"))
-            .await;
-        Ok(())
     }
 
     /// Stop a jail and run `actionstop` (which removes its firewall rules).
     pub async fn stop_jail(&self, name: &str) -> Result<()> {
         let j = self.jail(name)?;
+        self.stop_rt(&j).await;
+        Ok(())
+    }
+
+    /// Stop one jail runtime (which may no longer be in the jail map).
+    async fn stop_rt(&self, j: &Arc<JailRt>) {
         if !j.running.swap(false, Ordering::SeqCst) {
-            return Ok(());
+            return;
         }
         if let Some(tx) = lock(&j.stop).take() {
             let _ = tx.send(true);
         }
-        self.run_actions(&j, "stop", None).await;
+        self.run_actions(j, "stop", None).await;
+        let name = &j.cfg.name;
         self.emit("stop", name, "", format!("jail {name} stopped"))
             .await;
-        Ok(())
     }
 
     async fn jail_loop(
@@ -382,8 +431,11 @@ impl Engine {
         mut stop: watch::Receiver<bool>,
     ) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        // the first tick resolves DNS names in `ignoreip` right away, then every 10 minutes
+        let mut dns_tick = tokio::time::interval(std::time::Duration::from_secs(600));
         loop {
             tokio::select! {
+                _ = dns_tick.tick() => self.refresh_ignore(&j).await,
                 line = rx.recv() => match line {
                     Some(l) => self.handle_line(&j, &l).await,
                     None => {
@@ -398,6 +450,14 @@ impl Engine {
                 _ = tick.tick() => self.expire(&j).await,
                 _ = stop.changed() => return,
             }
+        }
+    }
+
+    /// Re-resolve `ignoreip` (DNS names, `file:` entries, own addresses) off the async threads.
+    async fn refresh_ignore(&self, j: &Arc<JailRt>) {
+        let cfg = j.cfg.clone();
+        if let Ok(nets) = tokio::task::spawn_blocking(move || cfg.ignore_nets_dns()).await {
+            lock(&j.state).tracker.set_ignore(nets);
         }
     }
 
@@ -518,6 +578,54 @@ impl Engine {
         }
     }
 
+    /// Lift every ban in `jail` at once: `actionflush` where an action has one, `actionunban`
+    /// per address otherwise. Returns how many bans were lifted.
+    pub async fn flush_bans(&self, jail: &str) -> Result<usize> {
+        let j = self.jail(jail)?;
+        let bans = lock(&j.state).tracker.bans();
+        for b in &bans {
+            lock(&j.state).tracker.unban(b.ip);
+        }
+        if j.running.load(Ordering::SeqCst) {
+            for a in &j.actions {
+                let (a, runner, bans) = (a.clone(), self.0.runner.clone(), bans.clone());
+                let res = tokio::task::spawn_blocking(move || -> Vec<String> {
+                    let mut errs = Vec::new();
+                    match a.flush(&*runner) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            for b in &bans {
+                                if let Err(e) = a.unban(&*runner, b) {
+                                    errs.push(e.to_string());
+                                }
+                            }
+                        }
+                        Err(e) => errs.push(e.to_string()),
+                    }
+                    errs
+                })
+                .await;
+                for e in res.unwrap_or_default() {
+                    self.0.metrics.action_errors.fetch_add(1, Ordering::Relaxed);
+                    eprintln!("action error in {}: {e}", j.cfg.name);
+                }
+            }
+        }
+        for b in &bans {
+            self.0.metrics.unbans.fetch_add(1, Ordering::Relaxed);
+            let _ = self
+                .0
+                .db
+                .lock()
+                .await
+                .end_ban(&j.cfg.name, b.ip, now())
+                .await;
+            self.emit("unban", &j.cfg.name, &b.ip.to_string(), "flushed".into())
+                .await;
+        }
+        Ok(bans.len())
+    }
+
     /// Lift the ban on `ip` in `jail`.
     pub async fn unban_ip(&self, jail: &str, ip: IpAddr) -> Result<()> {
         let j = self.jail(jail)?;
@@ -534,34 +642,131 @@ impl Engine {
         }
     }
 
-    /// Re-read configuration; running jails restart with the new settings.
+    /// Re-read configuration and bring the running jails in line with it, touching as little as
+    /// possible so that firewall rules and bans survive:
+    ///
+    /// - a jail whose settings, filter and actions are all unchanged keeps running as is and only
+    ///   gets `actionreload`;
+    /// - a jail whose actions are unchanged but whose filter, thresholds, logs or ignore list
+    ///   changed swaps those in place (current bans carry over, no `actionstop`/`actionstart`);
+    /// - a jail whose actions changed is stopped and started again (bans come back from the
+    ///   database);
+    /// - a jail that no longer exists is stopped; a jail that fails to build keeps its old setup.
     pub async fn reload(&self) -> Result<Vec<String>> {
-        let was: Vec<String> = self
-            .jails()
-            .iter()
-            .filter(|j| j.running.load(Ordering::SeqCst))
-            .map(|j| j.cfg.name.clone())
-            .collect();
-        for n in &was {
-            let _ = self.stop_jail(n).await;
-        }
         let mut errors = Vec::new();
         match load_global(&self.0.cfg) {
             Ok(g) => *self.0.global.write().unwrap_or_else(|e| e.into_inner()) = g,
             Err(e) => errors.push(e.to_string()),
         }
-        self.load_jails_from_config(&mut errors);
-        for j in self.jails() {
-            let was_running = was.contains(&j.cfg.name);
-            if j.cfg.enabled || was_running {
-                if let Err(e) = self.start_jail(&j.cfg.name).await {
-                    errors.push(format!("{}: {e}", j.cfg.name));
+        let configs = match load_jails(&self.0.cfg) {
+            Ok(list) => list,
+            Err(e) => {
+                // an unreadable configuration must not take the running jails down
+                errors.push(e.to_string());
+                return Ok(errors);
+            }
+        };
+        let old: BTreeMap<String, Arc<JailRt>> = self
+            .0
+            .jails
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut next: BTreeMap<String, Arc<JailRt>> = BTreeMap::new();
+        let (mut to_stop, mut to_start, mut to_reload) = (Vec::new(), Vec::new(), Vec::new());
+        for jc in configs {
+            let name = jc.name.clone();
+            let running = old
+                .get(&name)
+                .filter(|o| o.running.load(Ordering::SeqCst))
+                .cloned();
+            let Some(oj) = running else {
+                if !jc.enabled {
+                    next.insert(name, Arc::new(stub_jail(jc)));
+                    continue;
+                }
+                match build_jail(&self.0.cfg, jc) {
+                    Ok(j) => {
+                        next.insert(name.clone(), Arc::new(j));
+                        to_start.push(name);
+                    }
+                    Err(e) => errors.push(format!("jail {name}: {e}")),
+                }
+                continue;
+            };
+            match build_jail(&self.0.cfg, jc) {
+                Err(e) => {
+                    errors.push(format!("jail {name}: {e} (keeping the running one)"));
+                    next.insert(name, oj);
+                }
+                Ok(nj) if nj.fingerprint == oj.fingerprint => {
+                    to_reload.push(oj.clone());
+                    next.insert(name, oj);
+                }
+                Ok(nj) if nj.action_fp == oj.action_fp => {
+                    let swapped = self.hot_swap(&oj, nj);
+                    to_reload.push(swapped.clone());
+                    next.insert(name, swapped);
+                }
+                Ok(nj) => {
+                    to_stop.push(oj);
+                    next.insert(name.clone(), Arc::new(nj));
+                    to_start.push(name);
                 }
             }
+        }
+        for (name, oj) in &old {
+            if !next.contains_key(name) && oj.running.load(Ordering::SeqCst) {
+                to_stop.push(oj.clone());
+            }
+        }
+        *self.0.jails.write().unwrap_or_else(|e| e.into_inner()) = next;
+        for oj in to_stop {
+            self.stop_rt(&oj).await;
+        }
+        for name in to_start {
+            if let Err(e) = self.start_jail(&name).await {
+                errors.push(format!("{name}: {e}"));
+            }
+        }
+        for j in to_reload {
+            self.run_actions(&j, "reload", None).await;
         }
         self.emit("reload", "", "", "configuration reloaded".into())
             .await;
         Ok(errors)
+    }
+
+    /// Replace a running jail by one with the same actions but a new filter or settings: stop the
+    /// old readers (without `actionstop`), carry the current bans and counters over, start the
+    /// new readers.
+    fn hot_swap(&self, old: &Arc<JailRt>, new: JailRt) -> Arc<JailRt> {
+        if let Some(tx) = lock(&old.stop).take() {
+            let _ = tx.send(true);
+        }
+        old.running.store(false, Ordering::SeqCst);
+        let (bans, failed, banned) = {
+            let st = lock(&old.state);
+            (
+                st.tracker.bans(),
+                st.tracker.total_failed,
+                st.tracker.total_banned,
+            )
+        };
+        {
+            let mut st = lock(&new.state);
+            for b in bans {
+                st.tracker.restore(b);
+            }
+            st.tracker.total_failed = failed;
+            st.tracker.total_banned = banned;
+        }
+        new.lines
+            .store(old.lines.load(Ordering::Relaxed), Ordering::Relaxed);
+        new.running.store(true, Ordering::SeqCst);
+        let new = Arc::new(new);
+        self.spawn_jail_tasks(&new);
+        new
     }
 
     /// Stop everything (flushes firewall rules).
@@ -634,5 +839,143 @@ impl Engine {
         out.sort_by_key(|b| std::cmp::Reverse(b.banned_at));
         out.truncate(limit);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Default)]
+    struct Rec(Mutex<Vec<String>>);
+    impl Runner for Rec {
+        fn run(&self, cmd: &str) -> std::result::Result<(), String> {
+            lock(&self.0).push(cmd.to_string());
+            Ok(())
+        }
+    }
+    impl Rec {
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *lock(&self.0))
+        }
+    }
+
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(tag: &str) -> Dir {
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let p = std::env::temp_dir().join(format!("oxguard-{tag}-{}-{t}", std::process::id()));
+            std::fs::create_dir_all(p.join("filter.d")).unwrap();
+            std::fs::create_dir_all(p.join("action.d")).unwrap();
+            Dir(p)
+        }
+        fn write(&self, rel: &str, text: &str) {
+            std::fs::write(self.0.join(rel), text).unwrap();
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn jail_conf(d: &Dir, maxretry: u32, filter: &str) -> String {
+        format!(
+            "[t]\nenabled = true\nfilter = {filter}\nlogpath = {}/log\nmaxretry = {maxretry}\naction = rec\nignoreself = false\n",
+            d.path().display()
+        )
+    }
+
+    const ACTION: &str = "[Definition]\nactionstart = start\nactionstop = stop\nactionban = ban <ip>\nactionunban = unban <ip>\nactionreload = reload\n";
+
+    async fn engine(d: &Dir, rec: &Arc<Rec>) -> Engine {
+        d.write("fail2ban.conf", "[Definition]\n");
+        d.write("log", "");
+        d.write(
+            "filter.d/t.conf",
+            "[Definition]\nfailregex = ^bad <HOST>$\n",
+        );
+        d.write(
+            "filter.d/t2.conf",
+            "[Definition]\nfailregex = ^worse <HOST>$\n",
+        );
+        d.write("action.d/rec.conf", ACTION);
+        d.write("jail.conf", &jail_conf(d, 3, "t"));
+        let db = d.path().join("db.sqlite3");
+        let runner: Arc<dyn Runner> = rec.clone();
+        let e = Engine::new(
+            d.path().to_str().unwrap(),
+            Some(db.to_str().unwrap()),
+            runner,
+        )
+        .await
+        .unwrap();
+        e.start_enabled().await;
+        e
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reload_keeps_firewall_rules_and_bans() {
+        let d = Dir::new("reload");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        assert_eq!(rec.take(), ["start"]);
+        e.ban_ip("t", "192.0.2.7".parse().unwrap()).await.unwrap();
+        assert_eq!(rec.take(), ["ban 192.0.2.7"]);
+
+        // nothing changed: only actionreload runs
+        assert!(e.reload().await.unwrap().is_empty());
+        assert_eq!(rec.take(), ["reload"]);
+
+        // thresholds and filter change, actions do not: swapped in place, ban survives
+        d.write("jail.conf", &jail_conf(&d, 9, "t2"));
+        assert!(e.reload().await.unwrap().is_empty());
+        assert_eq!(rec.take(), ["reload"]);
+        let j = e.jail("t").unwrap();
+        assert_eq!(j.cfg.maxretry, 9);
+        assert!(j.running.load(Ordering::SeqCst));
+        assert!(lock(&j.state)
+            .tracker
+            .is_banned("192.0.2.7".parse().unwrap()));
+
+        // the action changes: stop, start, and the ban is applied again
+        d.write("action.d/rec.conf", &ACTION.replace("start\n", "start2\n"));
+        assert!(e.reload().await.unwrap().is_empty());
+        let cmds = rec.take();
+        assert_eq!(cmds, ["stop", "start2", "ban 192.0.2.7"]);
+
+        // a broken jail keeps the old one running
+        d.write("filter.d/t2.conf", "[Definition]\nfailregex = (\n");
+        let errs = e.reload().await.unwrap();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(e.jail("t").unwrap().running.load(Ordering::SeqCst));
+        assert!(rec.take().is_empty());
+
+        // removing the jail stops it
+        d.write("jail.conf", "");
+        e.reload().await.unwrap();
+        assert_eq!(rec.take(), ["stop"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn flush_uses_unban_without_actionflush() {
+        let d = Dir::new("flush");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        rec.take();
+        e.ban_ip("t", "192.0.2.1".parse().unwrap()).await.unwrap();
+        e.ban_ip("t", "192.0.2.2".parse().unwrap()).await.unwrap();
+        rec.take();
+        assert_eq!(e.flush_bans("t").await.unwrap(), 2);
+        let mut cmds = rec.take();
+        cmds.sort();
+        assert_eq!(cmds, ["unban 192.0.2.1", "unban 192.0.2.2"]);
     }
 }

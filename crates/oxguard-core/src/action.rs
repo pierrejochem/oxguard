@@ -1,7 +1,7 @@
 //! Ban actions: `action.d` definitions rendered into shell commands.
 
 use crate::error::{Error, Result};
-use crate::ini::{parse_spec, substitute_tags, ConfigDir, Options};
+use crate::ini::{parse_spec, substitute_tags, ConfigDir, Ini, Options};
 use crate::tracker::Ban;
 use std::net::IpAddr;
 
@@ -54,6 +54,16 @@ impl Action {
     pub fn load(cfg: &ConfigDir, spec: &str, jail_tags: &Options) -> Result<Action> {
         let (name, params) = parse_spec(spec)?;
         let ini = cfg.read_layered("action.d", &name)?;
+        Action::from_ini(name, &ini, &params, jail_tags)
+    }
+
+    /// Build an action from an already parsed definition.
+    pub fn from_ini(
+        name: String,
+        ini: &Ini,
+        params: &Options,
+        jail_tags: &Options,
+    ) -> Result<Action> {
         if !ini.has_section("Definition") {
             return Err(Error::NotFound {
                 kind: "action",
@@ -68,18 +78,38 @@ impl Action {
                 .or_default()
                 .extend(init);
         }
+        // `[Init?opt=value]` sections apply when option `opt` equals `value`; `family` is
+        // decided per address family, every other option from the resolved definition.
+        let conds: Vec<(&String, String, String)> = ini
+            .sections
+            .keys()
+            .filter_map(|sec| {
+                let (k, v) = sec.strip_prefix("Init?")?.split_once('=')?;
+                Some((sec, k.trim().to_string(), v.trim().to_string()))
+            })
+            .collect();
         let build = |family: Option<&str>| -> Result<Options> {
             let mut c = combined.clone();
-            if let Some(f) = family {
-                if let Some(over) = ini.sections.get(&format!("Init?family={f}")).cloned() {
-                    c.sections
-                        .entry("Definition".into())
-                        .or_default()
-                        .extend(over);
-                }
-            }
             let mut extra = jail_tags.clone();
             extra.extend(params.clone());
+            if !conds.is_empty() {
+                let base = combined.resolved_cross("Definition", &extra)?;
+                for (sec, k, v) in &conds {
+                    let cur = if k == "family" {
+                        family.map(str::to_string)
+                    } else {
+                        base.get(k).or_else(|| extra.get(k)).cloned()
+                    };
+                    if cur.is_some_and(|c| c.trim() == v) {
+                        if let Some(over) = ini.sections.get(*sec).cloned() {
+                            c.sections
+                                .entry("Definition".into())
+                                .or_default()
+                                .extend(over);
+                        }
+                    }
+                }
+            }
             // `<known/x>` is the action file's own value of `x`, before jail parameters
             let extra_known = c.resolved_cross("Definition", &Options::new())?;
             let mut o = c.resolved_cross("Definition", &extra)?;
@@ -135,7 +165,50 @@ impl Action {
         Ok(())
     }
 
-    /// Run `actionstart` (and `actioncheck` knowledge is left to the caller).
+    /// Whether the action defines a non-empty `key` (`actioncheck`, `actionflush`, …).
+    pub fn defines(&self, key: &str) -> bool {
+        self.v4.get(key).is_some_and(|v| !v.trim().is_empty())
+    }
+    /// `norestored`: bans restored from the database at start are not sent to this action.
+    pub fn norestored(&self) -> bool {
+        self.v4
+            .get("norestored")
+            .and_then(|v| crate::jail::parse_bool(v))
+            .unwrap_or(false)
+    }
+    /// A fingerprint of what this action would run: every command rendered for a sample IPv4 and
+    /// IPv6 ban. Two loads with the same fingerprint run the same commands, so a jail whose
+    /// settings changed in ways an action never uses (say `maxretry`) keeps its firewall rules.
+    pub fn fingerprint(&self) -> String {
+        let sample = |ip: &str| Ban {
+            jail: "-".into(),
+            ip: ip.parse().expect("literal address"),
+            banned_at: 0,
+            expires_at: Some(600),
+            failures: 1,
+            matches: vec![],
+        };
+        let mut out = format!("{}|norestored={}", self.name, self.norestored());
+        for ban in [sample("192.0.2.1"), sample("2001:db8::1")] {
+            for key in [
+                "actionstart",
+                "actionstop",
+                "actioncheck",
+                "actionflush",
+                "actionreload",
+                "actionban",
+                "actionunban",
+            ] {
+                let r = match self.render(key, Some(&ban)) {
+                    Ok(v) => v.unwrap_or_default(),
+                    Err(e) => format!("error: {e}"),
+                };
+                out.push_str(&format!("\n{key}={r}"));
+            }
+        }
+        out
+    }
+    /// Run `actionstart`.
     pub fn start(&self, r: &dyn Runner) -> Result<()> {
         self.exec(r, "actionstart", None)
     }
@@ -143,13 +216,39 @@ impl Action {
     pub fn stop(&self, r: &dyn Runner) -> Result<()> {
         self.exec(r, "actionstop", None)
     }
+    /// Run `actioncheck` (the invariant that the start step set up).
+    pub fn check(&self, r: &dyn Runner) -> Result<()> {
+        self.exec(r, "actioncheck", None)
+    }
+    /// Run `actionflush`: drop every ban at once. Returns `false` when the action has none.
+    pub fn flush(&self, r: &dyn Runner) -> Result<bool> {
+        if !self.defines("actionflush") {
+            return Ok(false);
+        }
+        self.exec(r, "actionflush", None)?;
+        Ok(true)
+    }
+    /// Run `actionreload`: the jail was reloaded and this action did not change.
+    pub fn reload(&self, r: &dyn Runner) -> Result<()> {
+        self.exec(r, "actionreload", None)
+    }
+    /// Like fail2ban: when `actioncheck` fails, run `actionstop` and `actionstart` once to rebuild
+    /// the environment, then check again before running `key`.
+    fn exec_checked(&self, r: &dyn Runner, key: &str, ban: &Ban) -> Result<()> {
+        if self.defines("actioncheck") && self.check(r).is_err() {
+            let _ = self.stop(r);
+            self.start(r)?;
+            self.check(r)?;
+        }
+        self.exec(r, key, Some(ban))
+    }
     /// Run `actionban` for `ban`.
     pub fn ban(&self, r: &dyn Runner, ban: &Ban) -> Result<()> {
-        self.exec(r, "actionban", Some(ban))
+        self.exec_checked(r, "actionban", ban)
     }
     /// Run `actionunban` for `ban`.
     pub fn unban(&self, r: &dyn Runner, ban: &Ban) -> Result<()> {
-        self.exec(r, "actionunban", Some(ban))
+        self.exec_checked(r, "actionunban", ban)
     }
     /// Rendered `actionban` text, for the dashboard preview.
     pub fn preview_ban(&self, ban: &Ban) -> Result<Option<String>> {
@@ -197,9 +296,11 @@ mod tests {
         let r = Rec::default();
         a.ban(&r, &ban("192.0.2.4")).unwrap();
         let cmds = r.0.lock().unwrap();
-        assert!(cmds[0].contains("192.0.2.4"), "{}", cmds[0]);
-        assert!(cmds[0].contains("f2b-sshd"), "{}", cmds[0]);
-        assert!(!cmds[0].contains("<ip>"));
+        // `actioncheck` runs first, the ban is the last command
+        let ban_cmd = cmds.last().unwrap();
+        assert!(ban_cmd.contains("192.0.2.4"), "{ban_cmd}");
+        assert!(ban_cmd.contains("f2b-sshd"), "{ban_cmd}");
+        assert!(!ban_cmd.contains("<ip>"));
     }
 
     #[test]
@@ -212,6 +313,82 @@ mod tests {
         let a = Action::load(&cfg(), "iptables-multiport", &tags).unwrap();
         let s = a.preview_ban(&ban("2001:db8::9")).unwrap().unwrap();
         assert!(s.contains("ip6tables"), "{s}");
+    }
+
+    fn inline(def: &str) -> Action {
+        let ini = Ini::parse(def, "test").unwrap();
+        Action::from_ini("t".into(), &ini, &Options::new(), &Options::new()).unwrap()
+    }
+
+    /// Records commands; those containing `fail_on` fail until `heal` is run.
+    struct Flaky {
+        log: Mutex<Vec<String>>,
+        broken: Mutex<bool>,
+    }
+    impl Runner for Flaky {
+        fn run(&self, cmd: &str) -> std::result::Result<(), String> {
+            self.log.lock().unwrap().push(cmd.to_string());
+            if cmd == "check" && *self.broken.lock().unwrap() {
+                return Err("gone".into());
+            }
+            if cmd == "start" {
+                *self.broken.lock().unwrap() = false;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn actioncheck_failure_restarts_before_ban() {
+        let a = inline(
+            "[Definition]\nactionstart = start\nactionstop = stop\nactioncheck = check\nactionban = ban <ip>\nactionunban = unban <ip>\n",
+        );
+        let r = Flaky {
+            log: Mutex::default(),
+            broken: Mutex::new(true),
+        };
+        a.ban(&r, &ban("192.0.2.4")).unwrap();
+        let log = r.log.lock().unwrap().clone();
+        assert_eq!(log, ["check", "stop", "start", "check", "ban 192.0.2.4"]);
+    }
+
+    #[test]
+    fn actioncheck_ok_runs_ban_directly() {
+        let a = inline("[Definition]\nactioncheck = check\nactionban = ban <ip>\n");
+        let r = Flaky {
+            log: Mutex::default(),
+            broken: Mutex::new(false),
+        };
+        a.ban(&r, &ban("192.0.2.4")).unwrap();
+        assert_eq!(*r.log.lock().unwrap(), ["check", "ban 192.0.2.4"]);
+    }
+
+    #[test]
+    fn flush_reload_and_norestored() {
+        let a =
+            inline("[Definition]\nactionflush = flush\nactionreload = reload\nnorestored = 1\n");
+        let r = Rec::default();
+        assert!(a.flush(&r).unwrap());
+        a.reload(&r).unwrap();
+        assert_eq!(*r.0.lock().unwrap(), ["flush", "reload"]);
+        assert!(a.norestored());
+        let b = inline("[Definition]\nactionban = x\n");
+        assert!(!b.flush(&r).unwrap());
+        assert!(!b.norestored());
+    }
+
+    #[test]
+    fn generic_init_sections() {
+        let def = "[Definition]\nmode = \nactionban = <cmd> <extra>\n\n[Init]\nmode = strict\ncmd = base\nextra = none\n\n[Init?mode=strict]\nextra = S-<mode>\n\n[Init?mode=lax]\nextra = L\n\n[Init?family=inet6]\ncmd = six\n";
+        let a = inline(def);
+        assert_eq!(
+            a.preview_ban(&ban("192.0.2.4")).unwrap().unwrap(),
+            "base S-strict"
+        );
+        assert_eq!(
+            a.preview_ban(&ban("2001:db8::9")).unwrap().unwrap(),
+            "six S-strict"
+        );
     }
 
     #[test]
