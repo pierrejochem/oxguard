@@ -85,8 +85,22 @@ pub async fn follow_file(path: PathBuf, tx: mpsc::Sender<String>, mut stop: watc
     }
 }
 
-/// Follow the systemd journal via `journalctl`, optionally restricted by match expressions.
+/// Follow the systemd journal, optionally restricted by match expressions. The journal files are
+/// read natively; only when that is impossible (no readable journal directory, say) does it fall
+/// back to running `journalctl -f`.
 pub async fn follow_journal(
+    matches: Option<String>,
+    tx: mpsc::Sender<String>,
+    stop: watch::Receiver<bool>,
+) {
+    if let Err(e) = crate::journal::follow(None, matches.clone(), tx.clone(), stop.clone()).await {
+        eprintln!("journal: cannot read the journal natively ({e}); using journalctl");
+        follow_journalctl(matches, tx, stop).await;
+    }
+}
+
+/// Follow the systemd journal via `journalctl`.
+async fn follow_journalctl(
     matches: Option<String>,
     tx: mpsc::Sender<String>,
     mut stop: watch::Receiver<bool>,

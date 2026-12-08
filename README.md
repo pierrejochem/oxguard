@@ -72,7 +72,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Date detection: default templates, EPOCH, TAI64N, `{DATE}`, `{^LN-BEG}` | ported |
 | Fail/ban manager, ignoreip (CIDR), ban-time increment, permanent bans | ported |
 | Actions from `action.d` (iptables, nftables, ...) | ported, run with `sh -c` |
-| Backends: polling files (rotation aware), systemd via `journalctl -f` | ported |
+| Backends: polling files (rotation aware), systemd (native journal reader) | ported |
 | Persistence and history | [Turso](https://github.com/tursodatabase/turso) (embedded, SQLite compatible) |
 | Dashboard, JSON API, SSE live feed, `/metrics` (Prometheus) | new |
 | `fail2ban-client` control socket (`ping`, `status`, `start`/`stop`/`reload`, `set <jail> banip`/`unbanip`, `unban`, `banned`, `get`, `stats`) | new |
@@ -89,7 +89,7 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 - `actioncheck` runs before every ban and unban (on failure the action is stopped and started again), `actionflush` backs the flush endpoint, `actionreload` runs on reload, and `norestored` keeps restored bans from that action.
 - Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. On the 300k-line sshd benchmark oxguard takes 10.7 s with fat LTO and PGO, against 20.8 s for fail2ban-regex.
 - A reload keeps running jails and their firewall rules: unchanged jails only get `actionreload`, jails with a new filter or new thresholds are swapped in place with their bans, and only jails whose actions changed are stopped and started again. A jail that fails to build keeps its old setup.
-- The journal backend shells out to `journalctl -o short-iso`.
+- The journal backend reads the `*.journal` files natively (pure Rust, no `journalctl`, no libsystemd) and follows new entries only; lines have the layout of `journalctl -o short-iso`, in UTC. If the journal cannot be opened natively it falls back to `journalctl -f`. Building needs Rust 1.96 or newer.
 
 ## Layout
 

@@ -247,7 +247,7 @@ pub fn loads(buf: &[u8]) -> Result<Value, String> {
                 let items = stack.split_off(m);
                 stack.push(Value::Tuple(items));
             }
-            0x85 | 0x86 | 0x87 => {
+            0x85..=0x87 => {
                 let n = usize::from(op - 0x84);
                 if stack.len() < n {
                     return Err("pickle stack underflow".into());

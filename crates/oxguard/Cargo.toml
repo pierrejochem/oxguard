@@ -20,4 +20,10 @@ axum = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
+sdjournal = "0.1.22"
 tokio-stream = { version = "0.1", features = ["sync"] }
+
+[dev-dependencies]
+# writes real journal files for the follow test; test-only, not part of the binary
+systemd-journal-sdk = "0.10"
+uuid = "1"

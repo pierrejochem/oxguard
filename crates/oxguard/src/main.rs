@@ -1,7 +1,9 @@
 //! oxguard: fail2ban rewritten in Rust, with a management dashboard.
 #![forbid(unsafe_code)]
 
+mod clock;
 mod engine;
+mod journal;
 mod pickle;
 mod socket;
 mod tail;
