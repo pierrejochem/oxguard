@@ -272,7 +272,22 @@ impl Engine {
     }
 
     async fn run_actions(&self, jail: &Arc<JailRt>, what: &'static str, ban: Option<Ban>) {
+        self.run_actions_for(jail, what, ban, false).await;
+    }
+
+    /// Run one step on every action of `jail`. With `restored`, actions marked `norestored` are
+    /// skipped (the ban comes from the database, not from a fresh failure).
+    async fn run_actions_for(
+        &self,
+        jail: &Arc<JailRt>,
+        what: &'static str,
+        ban: Option<Ban>,
+        restored: bool,
+    ) {
         for a in &jail.actions {
+            if restored && a.norestored() {
+                continue;
+            }
             let (a, runner, ban) = (a.clone(), self.0.runner.clone(), ban.clone());
             let res = tokio::task::spawn_blocking(move || match (what, &ban) {
                 ("start", _) => a.start(&*runner),
@@ -330,7 +345,7 @@ impl Engine {
         self.run_actions(&j, "start", None).await;
         for b in restored.into_iter().filter(|b| b.jail == name) {
             lock(&j.state).tracker.restore(b.clone());
-            self.run_actions(&j, "ban", Some(b)).await;
+            self.run_actions_for(&j, "ban", Some(b), true).await;
         }
         let (stop_tx, stop_rx) = watch::channel(false);
         *lock(&j.stop) = Some(stop_tx);
@@ -527,6 +542,54 @@ impl Engine {
                 detail: format!("{ip} is already banned in {jail}"),
             }),
         }
+    }
+
+    /// Lift every ban in `jail` at once: `actionflush` where an action has one, `actionunban`
+    /// per address otherwise. Returns how many bans were lifted.
+    pub async fn flush_bans(&self, jail: &str) -> Result<usize> {
+        let j = self.jail(jail)?;
+        let bans = lock(&j.state).tracker.bans();
+        for b in &bans {
+            lock(&j.state).tracker.unban(b.ip);
+        }
+        if j.running.load(Ordering::SeqCst) {
+            for a in &j.actions {
+                let (a, runner, bans) = (a.clone(), self.0.runner.clone(), bans.clone());
+                let res = tokio::task::spawn_blocking(move || -> Vec<String> {
+                    let mut errs = Vec::new();
+                    match a.flush(&*runner) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            for b in &bans {
+                                if let Err(e) = a.unban(&*runner, b) {
+                                    errs.push(e.to_string());
+                                }
+                            }
+                        }
+                        Err(e) => errs.push(e.to_string()),
+                    }
+                    errs
+                })
+                .await;
+                for e in res.unwrap_or_default() {
+                    self.0.metrics.action_errors.fetch_add(1, Ordering::Relaxed);
+                    eprintln!("action error in {}: {e}", j.cfg.name);
+                }
+            }
+        }
+        for b in &bans {
+            self.0.metrics.unbans.fetch_add(1, Ordering::Relaxed);
+            let _ = self
+                .0
+                .db
+                .lock()
+                .await
+                .end_ban(&j.cfg.name, b.ip, now())
+                .await;
+            self.emit("unban", &j.cfg.name, &b.ip.to_string(), "flushed".into())
+                .await;
+        }
+        Ok(bans.len())
     }
 
     /// Lift the ban on `ip` in `jail`.

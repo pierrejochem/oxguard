@@ -113,6 +113,7 @@ pub fn router(app: App) -> Router {
         .route("/jails/{name}", get(jail))
         .route("/jails/{name}/ban", post(ban))
         .route("/jails/{name}/unban", post(unban))
+        .route("/jails/{name}/flush", post(flush))
         .route("/jails/{name}/start", post(start))
         .route("/jails/{name}/stop", post(stop))
         .route("/bans", get(bans))
@@ -231,6 +232,11 @@ fn parse_ip(s: &str) -> Result<IpAddr, ApiError> {
 async fn ban(State(a): State<App>, Path(n): Path<String>, Json(b): Json<IpBody>) -> ApiResult {
     a.engine.ban_ip(&n, parse_ip(&b.ip)?).await?;
     Ok(ok())
+}
+
+async fn flush(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
+    let n = a.engine.flush_bans(&n).await?;
+    Ok(Json(serde_json::json!({ "unbanned": n })))
 }
 
 async fn unban(State(a): State<App>, Path(n): Path<String>, Json(b): Json<IpBody>) -> ApiResult {
