@@ -49,6 +49,13 @@ pub struct JailRt {
     ignore_cache: Mutex<std::collections::HashMap<IpAddr, (i64, bool)>>,
 }
 
+impl JailRt {
+    /// Whether the jail is started.
+    pub fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+}
+
 /// Process-wide counters for `/metrics`.
 #[derive(Default)]
 pub struct Metrics {

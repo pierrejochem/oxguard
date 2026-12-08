@@ -213,8 +213,10 @@ mod tests {
 
     #[test]
     fn ignoreself_adds_loopback_and_own() {
-        let mut f = Fake::default();
-        f.own = vec!["192.0.2.55", "2001:db8::55"];
+        let f = Fake {
+            own: vec!["192.0.2.55", "2001:db8::55"],
+            ..Fake::default()
+        };
         let on = resolve(&[], true, &f);
         assert!(any(&on, "127.9.9.9") && any(&on, "::1"));
         assert!(any(&on, "192.0.2.55") && any(&on, "2001:db8::55"));

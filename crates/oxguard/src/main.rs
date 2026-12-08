@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod engine;
+mod pickle;
+mod socket;
 mod tail;
 mod web;
 
@@ -43,6 +45,12 @@ enum Cmd {
         /// Log the ban/unban commands instead of running them.
         #[arg(long)]
         dry_run: bool,
+        /// Control socket for `fail2ban-client -s <path>` (same default path as fail2ban).
+        #[arg(long, default_value = "/var/run/fail2ban/fail2ban.sock")]
+        socket: PathBuf,
+        /// Do not open the control socket.
+        #[arg(long)]
+        no_socket: bool,
     },
     /// Load every jail, filter and action and report problems.
     Check,
@@ -103,7 +111,12 @@ async fn main() {
             db,
             token_file,
             dry_run,
-        } => run(&dir, &listen, db, &token_file, dry_run).await,
+            socket,
+            no_socket,
+        } => {
+            let socket = (!no_socket).then_some(socket);
+            run(&dir, &listen, db, &token_file, dry_run, socket).await
+        }
     };
     std::process::exit(code);
 }
@@ -181,6 +194,7 @@ async fn run(
     db: Option<String>,
     token_file: &PathBuf,
     dry_run: bool,
+    socket: Option<PathBuf>,
 ) -> i32 {
     let token = match std::env::var("OXGUARD_TOKEN")
         .ok()
@@ -211,6 +225,13 @@ async fn run(
         }
     };
     engine.start_enabled().await;
+    let quit = Arc::new(tokio::sync::Notify::new());
+    if let Some(path) = &socket {
+        match socket::serve(engine.clone(), path, quit.clone()).await {
+            Ok(()) => eprintln!("control socket {} (fail2ban-client -s)", path.display()),
+            Err(e) => eprintln!("control socket {} not available: {e}", path.display()),
+        }
+    }
     let app = web::App {
         engine: engine.clone(),
         token: Arc::new(token),
@@ -227,8 +248,11 @@ async fn run(
         env!("CARGO_PKG_VERSION"),
         token_file.display()
     );
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
+    let shutdown = async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = quit.notified() => {}
+        }
     };
     if let Err(e) = axum::serve(listener, web::router(app))
         .with_graceful_shutdown(shutdown)
@@ -237,5 +261,8 @@ async fn run(
         eprintln!("server error: {e}");
     }
     engine.shutdown().await;
+    if let Some(path) = &socket {
+        let _ = std::fs::remove_file(path);
+    }
     0
 }

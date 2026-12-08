@@ -58,7 +58,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 |---|---|
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
 | `GET /events` | live event stream (SSE) |
-| `POST /jails/{name}/ban`, `/unban`, `/start`, `/stop` | control |
+| `POST /jails/{name}/ban`, `/unban`, `/flush`, `/start`, `/stop` | control |
 | `GET /config`, `POST /config/jails`, `PUT`/`DELETE /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
 | `GET /filters/{name}`, `POST /filters/test` | filter inspection and regex tester |
 | `GET /metrics` (outside `/api/v1`) | Prometheus text format |
@@ -75,7 +75,8 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Backends: polling files (rotation aware), systemd via `journalctl -f` | ported |
 | Persistence and history | [Turso](https://github.com/tursodatabase/turso) (embedded, SQLite compatible) |
 | Dashboard, JSON API, SSE live feed, `/metrics` (Prometheus) | new |
-| pyinotify, gamin, `fail2ban-client` socket | not yet |
+| `fail2ban-client` control socket (`ping`, `status`, `start`/`stop`/`reload`, `set <jail> banip`/`unbanip`, `unban`, `banned`, `get`, `stats`) | new |
+| pyinotify, gamin | not yet |
 
 Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 (`crates/oxguard-core/tests/samples.rs`). Currently all 1367 annotated lines agree (100%).
@@ -84,7 +85,7 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 
 - Ported: config layering and interpolation, filters (single and multi-line), date detection, ban logic, actions, polling and journal backends, Turso storage.
 - `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` (default on), `file:` entries and DNS names in `ignoreip` are evaluated; names are re-resolved every 10 minutes.
-- No `fail2ban-client` socket protocol; use the HTTP API. `[Init?option=value]` sections work for any option.
+- The control socket (`--socket`, default `/var/run/fail2ban/fail2ban.sock`, mode 0600; `--no-socket` turns it off) speaks the `fail2ban-client` protocol for the commands listed above, so `fail2ban-client ping`, `status`, `set sshd banip …` and `reload` work. Commands that change a jail's settings at run time (`set <jail> maxretry …`, `addlogpath`, …) are refused: edit the configuration and reload. On `reload` the client's own parsed configuration is ignored, oxguard reads its files itself. `[Init?option=value]` sections work for any option.
 - `actioncheck` runs before every ban and unban (on failure the action is stopped and started again), `actionflush` backs the flush endpoint, `actionreload` runs on reload, and `norestored` keeps restored bans from that action.
 - Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. On the 300k-line sshd benchmark oxguard takes 10.7 s with fat LTO and PGO, against 20.8 s for fail2ban-regex.
 - A reload keeps running jails and their firewall rules: unchanged jails only get `actionreload`, jails with a new filter or new thresholds are swapped in place with their bans, and only jails whose actions changed are stopped and started again. A jail that fails to build keeps its old setup.
