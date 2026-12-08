@@ -90,6 +90,11 @@ impl Tracker {
         self.previous_bans.insert(ip, count);
     }
 
+    /// Replace the ignore list (after names were re-resolved).
+    pub fn set_ignore(&mut self, ignore: Vec<IpNet>) {
+        self.ignore = ignore;
+    }
+
     /// Is `ip` on the ignore list?
     pub fn is_ignored(&self, ip: IpAddr) -> bool {
         self.ignore.iter().any(|n| n.contains(ip))

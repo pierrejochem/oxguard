@@ -382,8 +382,11 @@ impl Engine {
         mut stop: watch::Receiver<bool>,
     ) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        // the first tick resolves DNS names in `ignoreip` right away, then every 10 minutes
+        let mut dns_tick = tokio::time::interval(std::time::Duration::from_secs(600));
         loop {
             tokio::select! {
+                _ = dns_tick.tick() => self.refresh_ignore(&j).await,
                 line = rx.recv() => match line {
                     Some(l) => self.handle_line(&j, &l).await,
                     None => {
@@ -398,6 +401,14 @@ impl Engine {
                 _ = tick.tick() => self.expire(&j).await,
                 _ = stop.changed() => return,
             }
+        }
+    }
+
+    /// Re-resolve `ignoreip` (DNS names, `file:` entries, own addresses) off the async threads.
+    async fn refresh_ignore(&self, j: &Arc<JailRt>) {
+        let cfg = j.cfg.clone();
+        if let Ok(nets) = tokio::task::spawn_blocking(move || cfg.ignore_nets_dns()).await {
+            lock(&j.state).tracker.set_ignore(nets);
         }
     }
 

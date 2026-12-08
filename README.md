@@ -83,7 +83,7 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 ## Status and limits
 
 - Ported: config layering and interpolation, filters (single and multi-line), date detection, ban logic, actions, polling and journal backends, Turso storage.
-- `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` and `ignoreip` read from files are not evaluated; DNS names in `ignoreip` are not resolved.
+- `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` (default on), `file:` entries and DNS names in `ignoreip` are evaluated; names are re-resolved every 10 minutes.
 - No `fail2ban-client` socket protocol; use the HTTP API. `[Init?...]` sections other than `family` are not implemented.
 - `actioncheck`, `actionflush`, `actionreload` and `norestored` are not run.
 - Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. On the 300k-line sshd benchmark oxguard takes 10.7 s with fat LTO and PGO, against 20.8 s for fail2ban-regex.
