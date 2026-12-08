@@ -228,10 +228,55 @@ fn escape_class_brackets(re: &str) -> String {
     out
 }
 
+/// A literal that every match of `e` must contain, the longest one found, if any.
+///
+/// Only constructs that surely have to match count: plain case-sensitive literals, in sequences,
+/// groups and repeats that run at least once. Alternatives, optional parts, look-arounds,
+/// conditionals and everything else yield nothing, so the result can only err towards "no
+/// literal", never towards a literal that is not required.
+fn required_literal(e: &fancy_regex::Expr) -> Option<String> {
+    use fancy_regex::Expr;
+    match e {
+        Expr::Literal { val, casei: false } if !val.is_empty() => Some(val.clone()),
+        Expr::Concat(v) => {
+            // the parser emits one `Literal` per character; neighbours form one run of text
+            let mut best: Option<String> = None;
+            let mut run = String::new();
+            let keep = |cand: String, best: &mut Option<String>| {
+                if !cand.is_empty() && best.as_ref().is_none_or(|b| cand.len() > b.len()) {
+                    *best = Some(cand);
+                }
+            };
+            for child in v {
+                if let Expr::Literal { val, casei: false } = child {
+                    run.push_str(val);
+                    continue;
+                }
+                keep(std::mem::take(&mut run), &mut best);
+                if let Some(c) = required_literal(child) {
+                    keep(c, &mut best);
+                }
+            }
+            keep(run, &mut best);
+            best
+        }
+        Expr::Group(g) => required_literal(g),
+        Expr::AtomicGroup(g) => required_literal(g),
+        Expr::Repeat { child, lo, .. } if *lo >= 1 => required_literal(child),
+        _ => None,
+    }
+}
+
+/// Shortest literal worth a pre-check: a one-character `contains` costs about as much as the
+/// regex's own first-byte test.
+const MIN_PREFILTER: usize = 3;
+
 /// A compiled failure/ignore/pref regex.
 #[derive(Debug, Clone)]
 pub struct FailRegex {
     re: Regex,
+    /// Text every match contains; lines without it skip the regex engine entirely.
+    required: Option<String>,
     source: String,
     names: Vec<String>,
     alt: Vec<(String, String)>,
@@ -262,6 +307,10 @@ impl FailRegex {
                 regex: resolved.clone(),
                 reason: e.to_string(),
             })?;
+        let required = fancy_regex::Expr::parse_tree(&resolved)
+            .ok()
+            .and_then(|t| required_literal(&t.expr))
+            .filter(|l| l.len() >= MIN_PREFILTER);
         let names: Vec<String> = re.capture_names().flatten().map(str::to_string).collect();
         let mut alt: Vec<(String, String)> = names
             .iter()
@@ -283,6 +332,7 @@ impl FailRegex {
         alt.sort();
         Ok(FailRegex {
             re,
+            required,
             source: raw.to_string(),
             names,
             alt,
@@ -294,8 +344,21 @@ impl FailRegex {
         &self.source
     }
 
+    /// The literal a line must contain to possibly match (what the pre-check looks for).
+    pub fn required(&self) -> Option<&str> {
+        self.required.as_deref()
+    }
+
     /// Search `text`; on a hit return all participating named groups (alt groups merged).
     pub fn search(&self, text: &str) -> Option<Hit> {
+        if self.required.as_deref().is_some_and(|l| !text.contains(l)) {
+            return None;
+        }
+        self.search_unfiltered(text)
+    }
+
+    /// [`FailRegex::search`] without the literal pre-check; the reference the pre-check must agree with.
+    pub fn search_unfiltered(&self, text: &str) -> Option<Hit> {
         let caps = self.re.captures(text).ok().flatten()?;
         let mut groups = BTreeMap::new();
         for n in &self.names {
@@ -371,6 +434,53 @@ mod tests {
         let r = FailRegex::new(r"(?P<a>x)?(?(a)y|z)", true).unwrap();
         assert!(r.search("xy").is_some());
         assert!(r.search("z").is_some());
+    }
+
+    #[test]
+    fn required_literals() {
+        let lit = |re: &str| {
+            FailRegex::new(re, true)
+                .unwrap()
+                .required()
+                .map(str::to_string)
+        };
+        assert_eq!(
+            lit(r"^Failed password for <HOST>$").as_deref(),
+            Some("Failed password for ")
+        );
+        // optional, alternative, case-insensitive and look-around parts never count
+        assert_eq!(lit(r"(?:abc)?<HOST>"), None);
+        assert_eq!(
+            lit(r"(?:invalid|bogus) user <HOST>").as_deref(),
+            Some(" user ")
+        );
+        assert_eq!(lit(r"(?i)failed <HOST>"), None);
+        assert_eq!(lit(r"(?!never)x<HOST>"), None);
+        assert_eq!(lit(r"(?:retry )+<HOST>").as_deref(), Some("retry "));
+        // too short to bother
+        assert_eq!(lit(r"ab<HOST>"), None);
+    }
+
+    #[test]
+    fn prefilter_agrees_with_the_engine() {
+        let r = FailRegex::new(
+            r"^Failed (?:password|publickey) for <F-USER>\S+</F-USER> from <HOST>",
+            true,
+        )
+        .unwrap();
+        for line in [
+            "Failed password for root from 192.0.2.7 port 1",
+            "Failed publickey for x from 2001:db8::1",
+            "Accepted password for root from 192.0.2.7",
+            "Failed password",
+            "",
+        ] {
+            assert_eq!(
+                r.search(line).map(|h| (h.start, h.end)),
+                r.search_unfiltered(line).map(|h| (h.start, h.end)),
+                "{line}"
+            );
+        }
     }
 
     #[test]
