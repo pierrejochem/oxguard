@@ -2099,7 +2099,7 @@ checksum = "c1b04fb49957986fdce4d6ee7a65027d55d4b6d2265e5848bbb507b58ccfdb6f"
 
 [[package]]
 name = "oxguard"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "clap",
@@ -2115,7 +2115,7 @@ dependencies = [
 
 [[package]]
 name = "oxguard-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "fancy-regex",

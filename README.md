@@ -22,9 +22,9 @@ the same firewall actions, and serves a dashboard for metrics and configuration 
 Packages for amd64 and arm64 (deb, rpm, Arch) are on the [releases page](https://github.com/pierrejochem/oxguard/releases). The [install guide](https://pierrejochem.github.io/oxguard/install.html) covers each distribution, first start and the API token.
 
 ```sh
-sudo apt install ./oxguard_0.2.0-1_amd64.deb      # Debian, Ubuntu
-sudo dnf install ./oxguard-0.2.0-1.x86_64.rpm     # Fedora, RHEL
-sudo pacman -U ./oxguard-0.2.0-1-x86_64.pkg.tar.zst  # Arch
+sudo apt install ./oxguard_0.2.1-1_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./oxguard-0.2.1-1.x86_64.rpm     # Fedora, RHEL
+sudo pacman -U ./oxguard-0.2.1-1-x86_64.pkg.tar.zst  # Arch
 sudo systemctl enable --now oxguard
 ```
 
