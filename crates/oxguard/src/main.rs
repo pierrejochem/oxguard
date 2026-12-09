@@ -56,6 +56,14 @@ enum Cmd {
     },
     /// Load every jail, filter and action and report problems.
     Check,
+    /// Import ban history from a copy of fail2ban's database, before the first `run`.
+    ImportBans {
+        /// Copy of fail2ban's `fail2ban.sqlite3` (never the live file).
+        from: PathBuf,
+        /// oxguard database to import into (default: dbfile from fail2ban.conf).
+        #[arg(long)]
+        db: Option<String>,
+    },
     /// Run a filter over a log file, like fail2ban-regex.
     Regex {
         /// Filter name, e.g. `sshd` or `sshd[mode=aggressive]`.
@@ -107,6 +115,7 @@ async fn main() {
     let dir = config_dir(&cli.config);
     let code = match cli.cmd {
         Cmd::Check => check(&dir),
+        Cmd::ImportBans { from, db } => import_bans(&dir, &from, db).await,
         Cmd::Regex { filter, logfile } => regex(&dir, &filter, &logfile),
         Cmd::Run {
             listen,
@@ -121,6 +130,43 @@ async fn main() {
         }
     };
     std::process::exit(code);
+}
+
+async fn import_bans(dir: &str, from: &PathBuf, db: Option<String>) -> i32 {
+    let target = match db {
+        Some(d) => d,
+        None => match oxguard_core::jail::load_global(&ConfigDir::new(dir)) {
+            Ok(g) => g.dbfile,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 1;
+            }
+        },
+    };
+    if std::fs::canonicalize(from).ok() == std::fs::canonicalize(&target).ok() {
+        eprintln!("refusing to import {} into itself", from.display());
+        return 1;
+    }
+    let db = match oxguard_core::db::Db::open(&target).await {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{target}: {e}");
+            return 1;
+        }
+    };
+    match db
+        .import_fail2ban(&from.to_string_lossy(), engine::now())
+        .await
+    {
+        Ok((active, old)) => {
+            println!("imported {active} active bans and {old} past bans into {target}");
+            0
+        }
+        Err(e) => {
+            eprintln!("import failed: {e}");
+            1
+        }
+    }
 }
 
 fn check(dir: &str) -> i32 {

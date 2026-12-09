@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod action;
+pub mod actlog;
 pub mod date;
 pub mod db;
 pub mod error;

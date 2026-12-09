@@ -170,6 +170,76 @@ impl Db {
         Ok(out)
     }
 
+    /// Import ban history from a fail2ban database (`bans` table: jail, ip, timeofban,
+    /// bantime, bancount, data). Bans still in force at `now` are restored on the next start;
+    /// older rows keep ban-time increments working. Rows already present are skipped, so
+    /// re-running is harmless. Returns `(still active, history only)`. Open a *copy* of the file
+    /// fail2ban is using. Returns an error if the file has no fail2ban `bans` table.
+    pub async fn import_fail2ban(&self, path: &str, now: i64) -> Result<(usize, usize)> {
+        let src = Builder::new_local(path).build().await?;
+        let sc = src.connect()?;
+        let mut rows = sc
+            .query(
+                "SELECT jail,ip,timeofban,bantime,bancount,data FROM bans ORDER BY timeofban",
+                (),
+            )
+            .await?;
+        let (mut active, mut old) = (0, 0);
+        while let Some(r) = rows.next().await? {
+            let Ok(ip) = text(&r, 1).parse::<IpAddr>() else {
+                continue;
+            };
+            let jail = text(&r, 0);
+            let (at, bantime) = (int(&r, 2), int(&r, 3));
+            let expires_at = (bantime >= 0).then_some(at + bantime);
+            let data: serde_json::Value =
+                serde_json::from_str(&text(&r, 5)).unwrap_or(serde_json::Value::Null);
+            let matches: Vec<String> = data["matches"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|m| m.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let failures = data["failures"]
+                .as_u64()
+                .and_then(|f| u32::try_from(f).ok())
+                .unwrap_or(0);
+            let mut dup = self
+                .conn
+                .query(
+                    "SELECT COUNT(*) FROM bans WHERE jail=?1 AND ip=?2 AND banned_at=?3",
+                    params![jail.clone(), ip.to_string(), at],
+                )
+                .await?;
+            if matches!(dup.next().await?, Some(d) if int(&d, 0) > 0) {
+                continue;
+            }
+            self.add_ban(&Ban {
+                jail: jail.clone(),
+                ip,
+                banned_at: at,
+                expires_at,
+                failures,
+                matches,
+            })
+            .await?;
+            if expires_at.is_some_and(|e| e <= now) {
+                self.conn
+                    .execute(
+                        "UPDATE bans SET unbanned_at=?1 WHERE jail=?2 AND ip=?3 AND banned_at=?4",
+                        params![expires_at.unwrap_or(now), jail, ip.to_string(), at],
+                    )
+                    .await?;
+                old += 1;
+            } else {
+                active += 1;
+            }
+        }
+        Ok((active, old))
+    }
+
     /// How many bans `ip` has had in `jail` (for ban-time increments).
     pub async fn ban_count(&self, jail: &str, ip: IpAddr) -> Result<u32> {
         let mut rows = self

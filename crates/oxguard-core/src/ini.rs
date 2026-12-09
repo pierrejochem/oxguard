@@ -405,8 +405,21 @@ pub fn parse_spec(spec: &str) -> Result<(String, Options)> {
         k.clear();
         c.clear();
     };
-    for ch in inner.chars() {
+    let chars: Vec<char> = inner.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        i += 1;
         match (quote, ch) {
+            // `name[a=1][b=2]` (fail2ban's `\]\s*\[` separator): one parameter list
+            (None, ']') if chars[i..].iter().find(|c| !c.is_whitespace()) == Some(&'[') => {
+                flush(&mut key, &mut cur, in_value, &mut opts);
+                in_value = false;
+                while chars[i] != '[' {
+                    i += 1;
+                }
+                i += 1;
+            }
             (Some(q), c) if c == q => quote = None,
             (Some(_), c) => cur.push(c),
             (None, '\'' | '"') => quote = Some(ch),
@@ -459,4 +472,36 @@ pub fn substitute_tags(value: &str, tags: &Options) -> Result<String> {
     Err(Error::config(
         "tag substitution did not converge (recursive definition)",
     ))
+}
+
+#[cfg(test)]
+mod spec_chain_tests {
+    use super::parse_spec;
+
+    // fail2ban reads `name[a=1][b=2]` (what `banaction_allports = nftables[type=allports]`
+    // yields once `action_` appends its own options) as one parameter list.
+    #[test]
+    fn chained_bracket_groups_merge() {
+        let (name, o) =
+            parse_spec(r#"nftables[type=allports][name=recidive, port="0:65535", protocol="tcp"]"#)
+                .unwrap();
+        assert_eq!(name, "nftables");
+        assert_eq!(o.get("type").map(String::as_str), Some("allports"));
+        assert_eq!(o.get("name").map(String::as_str), Some("recidive"));
+        assert_eq!(o.get("port").map(String::as_str), Some("0:65535"));
+        assert_eq!(o.get("protocol").map(String::as_str), Some("tcp"));
+    }
+
+    #[test]
+    fn chained_groups_with_space_and_later_wins() {
+        let (_, o) = parse_spec("x[a=1] [a=2, b=3]").unwrap();
+        assert_eq!(o.get("a").map(String::as_str), Some("2"));
+        assert_eq!(o.get("b").map(String::as_str), Some("3"));
+    }
+
+    #[test]
+    fn bracket_inside_quotes_is_kept() {
+        let (_, o) = parse_spec(r#"x[a="p][q"]"#).unwrap();
+        assert_eq!(o.get("a").map(String::as_str), Some("p][q"));
+    }
 }

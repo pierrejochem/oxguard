@@ -189,6 +189,8 @@ impl JailConfig {
 pub struct GlobalConfig {
     /// Log level name.
     pub loglevel: String,
+    /// `logtarget`: STDERR, STDOUT, SYSLOG, SYSTEMD-JOURNAL or a file path.
+    pub logtarget: String,
     /// How long history is kept in the database.
     pub dbpurgeage: i64,
     /// Database path.
@@ -220,6 +222,10 @@ pub fn load_global(cfg: &ConfigDir) -> Result<GlobalConfig> {
         .unwrap_or_default();
     Ok(GlobalConfig {
         loglevel: o.get("loglevel").cloned().unwrap_or_else(|| "INFO".into()),
+        logtarget: o
+            .get("logtarget")
+            .cloned()
+            .unwrap_or_else(|| "STDERR".into()),
         dbpurgeage: o
             .get("dbpurgeage")
             .and_then(|v| parse_time_span(v).ok())
