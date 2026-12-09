@@ -221,7 +221,7 @@ async fn get(engine: &Engine, args: &[String]) -> Reply {
     let g = engine.global();
     match first.as_str() {
         "loglevel" => return Ok(Value::str(g.loglevel)),
-        "logtarget" => return Ok(Value::str("STDERR")),
+        "logtarget" => return Ok(Value::str(g.logtarget)),
         "syslogsocket" => return Ok(Value::str("auto")),
         "dbfile" => return Ok(Value::str(g.dbfile)),
         "dbpurgeage" => return Ok(Value::Int(g.dbpurgeage)),

@@ -279,7 +279,23 @@ impl Engine {
             })
     }
 
+    /// Write a fail2ban-style `Ban`/`Unban` line when `logtarget` is a file, so jails that
+    /// read that log (`recidive`) see oxguard's actions.
+    fn log_action(&self, jail: &str, verb: &str, ip: &str) {
+        let target = self.global().logtarget;
+        if oxguard_core::actlog::is_file_target(&target) {
+            if let Err(e) = oxguard_core::actlog::append(&target, jail, verb, ip) {
+                eprintln!("logtarget {target}: {e}");
+            }
+        }
+    }
+
     async fn emit(&self, kind: &str, jail: &str, ip: &str, message: String) {
+        match kind {
+            "ban" => self.log_action(jail, "Ban", ip),
+            "unban" => self.log_action(jail, "Unban", ip),
+            _ => {}
+        }
         let ev = Event {
             ts: now(),
             kind: kind.into(),
@@ -368,6 +384,7 @@ impl Engine {
         self.run_actions(&j, "start", None).await;
         for b in restored.into_iter().filter(|b| b.jail == name) {
             lock(&j.state).tracker.restore(b.clone());
+            self.log_action(name, "Restore Ban", &b.ip.to_string());
             self.run_actions_for(&j, "ban", Some(b), true).await;
         }
         self.spawn_jail_tasks(&j);
