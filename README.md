@@ -86,6 +86,7 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 - Ported: config layering and interpolation, filters (single and multi-line), date detection, ban logic, actions, polling and journal backends, Turso storage.
 - `ignorecommand` runs through `sh -c` with `<ip>` substituted; exit status 0 ignores the address (cached for 60 s). `ignoreself` (default on), `file:` entries and DNS names in `ignoreip` are evaluated; names are re-resolved every 10 minutes.
 - Failure counting follows fail2ban's `FailTicket`: when failures span more than `findtime`, the count is scaled to the rate over `findtime` instead of dropping the old failures, so slow brute-forcers (a few tries an hour for hours) are still banned. An id quiet for a whole `findtime` starts over.
+- The dynamic tags `<fq-hostname>` (from `hostname -f`, falling back to the short name) and `<sh-hostname>` expand like fail2ban's, so mail subjects and callbacks carry this host's name. A value defined in the action file wins.
 - `logtarget` set to a file path is honoured: oxguard appends fail2ban-format `Ban`, `Unban` and `Restore Ban` lines, so jails that read that log (`recidive`) work unchanged.
 - Action specs with chained option groups (`nftables[type=allports][port=…]`, as `banaction_allports` plus `action_` produce) are read as one parameter list, like fail2ban does.
 - `oxguard import-bans <copy of fail2ban.sqlite3>` brings over ban history and active bans (idempotent). Never point oxguard's `dbfile` at fail2ban's database: both use a `bans` table with different columns.
