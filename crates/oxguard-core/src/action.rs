@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use crate::ini::{parse_spec, substitute_tags, ConfigDir, Ini, Options};
 use crate::tracker::Ban;
 use std::net::IpAddr;
+use std::sync::OnceLock;
 
 /// Something that can execute a rendered command line.
 pub trait Runner: Send + Sync {
@@ -150,6 +151,13 @@ impl Action {
                 tags.insert("bantime".into(), (e - b.banned_at).to_string());
             }
         }
+        // fail2ban's dynamic tags: this host's fully-qualified and short name
+        for (tag, fqdn) in [("fq-hostname", true), ("sh-hostname", false)] {
+            let used = format!("<{tag}>");
+            if !tags.contains_key(tag) && tags.values().any(|v| v.contains(&used)) {
+                tags.insert(tag.into(), own_hostname(fqdn));
+            }
+        }
         match tags.get(key).filter(|v| !v.trim().is_empty()) {
             None => Ok(None),
             Some(raw) => Ok(Some(substitute_tags(raw, &tags)?)),
@@ -256,6 +264,39 @@ impl Action {
     }
 }
 
+/// This host's name for `<fq-hostname>` (`fqdn`) and `<sh-hostname>`, looked up once.
+///
+/// The short name is the kernel hostname. The fully-qualified one comes from `hostname -f`
+/// (the resolver's canonical name, like fail2ban's getaddrinfo lookup) and falls back to the
+/// short name when that is unavailable.
+pub fn own_hostname(fqdn: bool) -> String {
+    static SHORT: OnceLock<String> = OnceLock::new();
+    static FQDN: OnceLock<String> = OnceLock::new();
+    let short = SHORT.get_or_init(|| {
+        ["/proc/sys/kernel/hostname", "/etc/hostname"]
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .map(|s| s.trim().to_string())
+            .find(|s| !s.is_empty())
+            .unwrap_or_else(|| "localhost".into())
+    });
+    if !fqdn {
+        return short.clone();
+    }
+    FQDN.get_or_init(|| {
+        std::process::Command::new("hostname")
+            .arg("-f")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+            .unwrap_or_else(|| short.clone())
+    })
+    .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +359,34 @@ mod tests {
     fn inline(def: &str) -> Action {
         let ini = Ini::parse(def, "test").unwrap();
         Action::from_ini("t".into(), &ini, &Options::new(), &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn hostname_tags_expand() {
+        let a = inline(
+            "[Definition]\nactionstart = echo <fq-hostname>|<sh-hostname>\nactionstop = echo <_h>\n_h = <fq-hostname>\n",
+        );
+        let short = own_hostname(false);
+        assert!(!short.is_empty());
+        let start = a.render("actionstart", None).unwrap().unwrap();
+        let (fq, sh) = start
+            .strip_prefix("echo ")
+            .and_then(|s| s.split_once('|'))
+            .unwrap();
+        assert_eq!(sh, short);
+        assert!(fq.starts_with(&short), "{fq} should extend {short}");
+        assert!(!start.contains('<'));
+        // reached through another tag, too
+        assert_eq!(
+            a.render("actionstop", None).unwrap().unwrap(),
+            format!("echo {fq}")
+        );
+    }
+
+    #[test]
+    fn user_defined_hostname_tag_wins() {
+        let a = inline("[Definition]\nactionstart = echo <fq-hostname>\nfq-hostname = mine\n");
+        assert_eq!(a.render("actionstart", None).unwrap().unwrap(), "echo mine");
     }
 
     /// Records commands; those containing `fail_on` fail until `heal` is run.
