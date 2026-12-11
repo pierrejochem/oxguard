@@ -91,7 +91,10 @@ struct Inner {
 pub struct DryRunner;
 impl Runner for DryRunner {
     fn run(&self, cmd: &str) -> std::result::Result<(), String> {
-        eprintln!("[dry-run] {}", cmd.replace('\n', " ; "));
+        eprintln!(
+            "[dry-run] {}",
+            oxguard_core::action::redact_secrets(&cmd.replace('\n', " ; "))
+        );
         Ok(())
     }
 }
