@@ -23,10 +23,32 @@ pub struct Ban {
     pub matches: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+/// Failures of one id, counted the way fail2ban's `FailTicket` does: when they span more than
+/// `findtime`, the count is scaled down to the rate over `findtime` instead of dropping the old
+/// failures, so slow attackers (a few tries per hour for hours) still reach `maxretry`.
+#[derive(Debug)]
 struct Entry {
-    times: VecDeque<f64>,
+    /// Estimated attempts inside `findtime`.
+    retry: u32,
+    /// All failures seen since the entry started (reported on the ban).
+    failures: u32,
+    /// Start of the interval `retry` refers to.
+    first: f64,
+    /// Time of the latest failure.
+    last: f64,
     matches: VecDeque<String>,
+}
+
+impl Entry {
+    fn new(time: f64) -> Entry {
+        Entry {
+            retry: 0,
+            failures: 0,
+            first: time,
+            last: time,
+            matches: VecDeque::new(),
+        }
+    }
 }
 
 /// Per-jail state machine.
@@ -139,26 +161,35 @@ impl Tracker {
             return None;
         }
         self.total_failed += 1;
-        let e = self.fails.entry(f.id.clone()).or_default();
-        e.times.push_back(f.time);
+        let findtime = self.findtime as f64;
+        let e = self
+            .fails
+            .entry(f.id.clone())
+            .or_insert_with(|| Entry::new(f.time));
+        // fail2ban's cleanup drops an id that was quiet for a whole `findtime`
+        if e.last <= f.time - findtime {
+            *e = Entry::new(f.time);
+        }
+        if f.time > e.last {
+            if e.first < f.time - findtime {
+                // FailTicket.adjustTime: estimate the rate over `findtime` from the known interval
+                e.retry =
+                    (f64::from(e.retry) / (f.time - e.first) * findtime).round_ties_even() as u32;
+                e.first = f.time - findtime;
+            }
+            e.last = f.time;
+        }
+        e.retry += 1;
+        e.failures += 1;
         e.matches.push_back(f.line.trim().to_string());
         while e.matches.len() > MAX_MATCHES {
             e.matches.pop_front();
         }
-        let cutoff = f.time - self.findtime as f64;
-        while e.times.front().is_some_and(|t| *t < cutoff) {
-            e.times.pop_front();
-        }
-        if (e.times.len() as u32) < self.maxretry {
+        if e.retry < self.maxretry {
             return None;
         }
         let e = self.fails.remove(&f.id)?;
-        Some(self.ban(
-            ip,
-            now,
-            e.times.len() as u32,
-            e.matches.into_iter().collect(),
-        ))
+        Some(self.ban(ip, now, e.failures, e.matches.into_iter().collect()))
     }
 
     fn ban(&mut self, ip: IpAddr, now: i64, failures: u32, matches: Vec<String>) -> Ban {
@@ -203,8 +234,7 @@ impl Tracker {
             .filter_map(|ip| self.bans.remove(&ip))
             .collect();
         let cutoff = now as f64 - self.findtime as f64;
-        self.fails
-            .retain(|_, e| e.times.back().is_some_and(|t| *t >= cutoff));
+        self.fails.retain(|_, e| e.last > cutoff);
         out
     }
 
@@ -246,6 +276,43 @@ mod tests {
         let mut t = Tracker::new("j", 2, 60, 600, vec![]);
         t.add_failure(&fail("192.0.2.2", 0.0), 0);
         assert!(t.add_failure(&fail("192.0.2.2", 500.0), 500).is_none());
+    }
+
+    // Real sshd failures from the pjo-vpn host (findtime 3600, maxretry 5). fail2ban banned each
+    // of these at the last time listed, although fewer than 5 failures fall inside any hour.
+    fn run(ip: &str, secs: &[f64]) -> Vec<bool> {
+        let mut t = Tracker::new("sshd", 5, 3600, 86_400, vec![]);
+        secs.iter()
+            .map(|s| t.add_failure(&fail(ip, *s), *s as i64).is_some())
+            .collect()
+    }
+
+    #[test]
+    fn slow_attacker_is_banned_like_fail2ban() {
+        // 103.248.120.6, 2026-12-10 04:12:12 .. 05:27:38
+        let r = run("103.248.120.6", &[0.0, 1276.0, 2909.0, 4123.0, 4526.0]);
+        assert_eq!(r, [false, false, false, false, true]);
+        // 122.152.234.97, 2026-12-10 03:22:05 .. 05:04:41: the sixth failure bans
+        let r = run(
+            "122.152.234.97",
+            &[0.0, 989.0, 2946.0, 5303.0, 5747.0, 6156.0],
+        );
+        assert_eq!(r, [false, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn quiet_for_a_whole_findtime_starts_over() {
+        let r = run(
+            "198.51.100.20",
+            &[0.0, 3600.0, 7200.0, 10_800.0, 14_400.0, 18_000.0],
+        );
+        assert!(r.iter().all(|b| !b));
+    }
+
+    #[test]
+    fn burst_still_bans_at_maxretry() {
+        let r = run("198.51.100.21", &[0.0, 1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(r, [false, false, false, false, true]);
     }
 
     #[test]

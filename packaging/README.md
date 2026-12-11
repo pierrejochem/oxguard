@@ -9,7 +9,7 @@ Local build for the host architecture:
 
 ```sh
 cargo build --release --locked
-VERSION=0.2.1 ARCH=amd64 nfpm package -p deb -f packaging/nfpm.yaml -t dist/
+VERSION=0.2.2 ARCH=amd64 nfpm package -p deb -f packaging/nfpm.yaml -t dist/
 ```
 
 ## PGO build (optional, about 25% faster)
