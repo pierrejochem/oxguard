@@ -36,6 +36,64 @@ impl Runner for ShellRunner {
     }
 }
 
+/// Mask credentials in a command line before it is printed.
+///
+/// Dry-run output ends up in logs (for example the system journal), and actions such as
+/// fail2ban-ui's callback carry a secret in a header. A `name: value` pair is masked when the
+/// word before the colon ends in `secret`, `token`, `key`, `password`, `passwd` or
+/// `authorization` (any case). The value runs up to the closing quote when the header is quoted
+/// (`-H 'X-Callback-Secret: abc'`), otherwise up to the next whitespace.
+pub fn redact_secrets(cmd: &str) -> String {
+    const SENSITIVE: [&str; 6] = [
+        "secret",
+        "token",
+        "key",
+        "password",
+        "passwd",
+        "authorization",
+    ];
+    let b = cmd.as_bytes();
+    let (mut out, mut last, mut i) = (String::with_capacity(cmd.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b':' {
+            let mut s = i;
+            while s > 0
+                && !b[s - 1].is_ascii_whitespace()
+                && !matches!(b[s - 1], b':' | b'\'' | b'"')
+            {
+                s -= 1;
+            }
+            let word = cmd[s..i].to_ascii_lowercase();
+            if SENSITIVE.iter().any(|k| word.ends_with(k)) {
+                let mut v = i + 1;
+                while v < b.len() && b[v] == b' ' {
+                    v += 1;
+                }
+                let quote = s
+                    .checked_sub(1)
+                    .map(|p| b[p])
+                    .filter(|c| matches!(c, b'\'' | b'"'));
+                let end = (v..b.len())
+                    .find(|&p| match quote {
+                        Some(q) => b[p] == q,
+                        None => b[p].is_ascii_whitespace(),
+                    })
+                    .unwrap_or(b.len());
+                if end > v {
+                    out.push_str(&cmd[last..v]);
+                    out.push_str("***");
+                    last = end;
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&cmd[last..]);
+    out
+}
+
 /// Single-quote a value for `sh`.
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -359,6 +417,49 @@ mod tests {
     fn inline(def: &str) -> Action {
         let ini = Ini::parse(def, "test").unwrap();
         Action::from_ini("t".into(), &ini, &Options::new(), &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn redacts_credential_headers() {
+        let cmd = "curl -X POST 'http://192.168.1.200:8888/api/ban' -H \"Content-Type: application/json\" -H 'X-Callback-Secret: yQkPeR_uHON15K' -H \"X-Callback-Event-ID: $id\"";
+        let r = redact_secrets(cmd);
+        assert!(!r.contains("yQkPeR"), "{r}");
+        assert!(
+            r.contains("-H 'X-Callback-Secret: ***' -H \"X-Callback-Event-ID: $id\""),
+            "{r}"
+        );
+        // everything else is left alone, including the URL and its port
+        assert!(
+            r.contains("'http://192.168.1.200:8888/api/ban' -H \"Content-Type: application/json\"")
+        );
+    }
+
+    #[test]
+    fn redacts_bearer_and_key_headers() {
+        let r = redact_secrets("curl -H \"Authorization: Bearer abc.def\" -H 'Key: k3y' --url x");
+        assert_eq!(r, "curl -H \"Authorization: ***\" -H 'Key: ***' --url x");
+        // unquoted: up to the next whitespace
+        assert_eq!(
+            redact_secrets("send X-Api-Key:abc123 now"),
+            "send X-Api-Key:*** now"
+        );
+    }
+
+    #[test]
+    fn redaction_leaves_plain_commands_and_non_ascii_alone() {
+        for c in [
+            "nft add element inet f2b-table addr-set-sshd { 1.2.3.4 }",
+            "echo ünïcode: ok",
+            "a: b",
+            "",
+        ] {
+            assert_eq!(redact_secrets(c), c);
+        }
+        assert_eq!(
+            redact_secrets("echo 'wörd-secret: éé' done"),
+            "echo 'wörd-secret: ***' done"
+        );
+        assert_eq!(redact_secrets("x 'Secret:"), "x 'Secret:");
     }
 
     #[test]
