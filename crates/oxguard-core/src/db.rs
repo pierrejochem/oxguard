@@ -75,7 +75,9 @@ impl Db {
         let conn = db.connect()?;
         // fail2ban's own database also has a table called `bans`, with other columns.
         // Never create tables in it or write to it: refuse before touching anything.
-        let mut cols = conn.query("SELECT name FROM pragma_table_info('bans')", ()).await?;
+        let mut cols = conn
+            .query("SELECT name FROM pragma_table_info('bans')", ())
+            .await?;
         let mut names = Vec::new();
         while let Some(r) = cols.next().await? {
             names.push(text(&r, 0));
