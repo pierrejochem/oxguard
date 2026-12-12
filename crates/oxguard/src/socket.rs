@@ -242,7 +242,13 @@ async fn get(engine: &Engine, args: &[String]) -> Reply {
                 }
             }))
         }
-        "logpath" => strs(c.logpaths.iter().cloned()),
+        // a journal jail monitors no file: fail2ban answers an empty list
+        "logpath" => strs(
+            c.logpaths
+                .iter()
+                .filter(|_| c.backend == oxguard_core::jail::Backend::Polling)
+                .cloned(),
+        ),
         "maxretry" => Value::Int(i64::from(c.maxretry)),
         "findtime" => Value::Int(c.findtime),
         "bantime" => Value::Int(c.bantime),
@@ -251,7 +257,16 @@ async fn get(engine: &Engine, args: &[String]) -> Reply {
             oxguard_core::jail::Backend::Polling => "polling",
             oxguard_core::jail::Backend::Systemd => "systemd",
         }),
-        "journalmatch" => strs(c.options.get("journalmatch").cloned()),
+        // fail2ban returns a list of matches, each a list of words; the client joins the
+        // words with spaces and the matches with " + "
+        "journalmatch" => Value::List(
+            c.options
+                .get("journalmatch")
+                .filter(|m| !m.trim().is_empty())
+                .map(|m| strs(m.split_whitespace().map(str::to_string)))
+                .into_iter()
+                .collect(),
+        ),
         "actions" => strs(
             c.actions
                 .iter()

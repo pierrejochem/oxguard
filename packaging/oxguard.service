@@ -6,6 +6,10 @@ After=network.target
 ExecStart=/usr/bin/oxguard -c /etc/oxguard run
 Restart=on-failure
 StateDirectory=oxguard
+# the control socket lives in /run/fail2ban (what fail2ban-client and fail2ban-ui expect);
+# keep the directory across restarts so a bind mount of it never goes stale
+RuntimeDirectory=fail2ban
+RuntimeDirectoryPreserve=yes
 # needs to run firewall commands and read logs
 User=root
 NoNewPrivileges=true

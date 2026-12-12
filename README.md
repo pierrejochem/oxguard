@@ -22,9 +22,9 @@ the same firewall actions, and serves a dashboard for metrics and configuration 
 Packages for amd64 and arm64 (deb, rpm, Arch) are on the [releases page](https://github.com/pierrejochem/oxguard/releases). The [install guide](https://pierrejochem.github.io/oxguard/install.html) covers each distribution, first start and the API token.
 
 ```sh
-sudo apt install ./oxguard_0.2.4-1_amd64.deb      # Debian, Ubuntu
-sudo dnf install ./oxguard-0.2.4-1.x86_64.rpm     # Fedora, RHEL
-sudo pacman -U ./oxguard-0.2.4-1-x86_64.pkg.tar.zst  # Arch
+sudo apt install ./oxguard_0.2.5-1_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./oxguard-0.2.5-1.x86_64.rpm     # Fedora, RHEL
+sudo pacman -U ./oxguard-0.2.5-1-x86_64.pkg.tar.zst  # Arch
 sudo systemctl enable --now oxguard
 ```
 
@@ -91,6 +91,7 @@ Parity is measured by replaying fail2ban's own `failJSON`-annotated sample logs
 - `logtarget` set to a file path is honoured: oxguard appends fail2ban-format `Ban`, `Unban` and `Restore Ban` lines, so jails that read that log (`recidive`) work unchanged.
 - Action specs with chained option groups (`nftables[type=allports][port=…]`, as `banaction_allports` plus `action_` produce) are read as one parameter list, like fail2ban does.
 - `oxguard import-bans <copy of fail2ban.sqlite3>` brings over ban history and active bans (idempotent). Never point oxguard's `dbfile` at fail2ban's database: both use a `bans` table with different columns.
+- oxguard refuses to open a fail2ban database (its `bans` table has other columns) and never writes to it: give it its own file with `--db` or `dbfile`, and bring old bans over with `import-bans`. The packaged unit creates `/run/fail2ban` (kept across restarts) for the control socket.
 - The control socket (`--socket`, default `/var/run/fail2ban/fail2ban.sock`, mode 0600; `--no-socket` turns it off) speaks the `fail2ban-client` protocol for the commands listed above, so `fail2ban-client ping`, `status`, `set sshd banip …` and `reload` work. Commands that change a jail's settings at run time (`set <jail> maxretry …`, `addlogpath`, …) are refused: edit the configuration and reload. On `reload` the client's own parsed configuration is ignored, oxguard reads its files itself. `[Init?option=value]` sections work for any option.
 - `actioncheck` runs before every ban and unban (on failure the action is stopped and started again), `actionflush` backs the flush endpoint, `actionreload` runs on reload, and `norestored` keeps restored bans from that action.
 - Regexes run on `fancy-regex` (backtracking limit 2M) because filters use lookarounds, backreferences and conditionals. A required-literal pre-check skips most non-matching lines before the regex runs (verified against the unfiltered engine on every sample line). No comparison against fail2ban-regex is published here; measure on your own logs with `oxguard regex`.
