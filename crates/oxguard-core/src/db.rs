@@ -73,6 +73,21 @@ impl Db {
     pub async fn open(path: &str) -> Result<Db> {
         let db = Builder::new_local(path).build().await?;
         let conn = db.connect()?;
+        // fail2ban's own database also has a table called `bans`, with other columns.
+        // Never create tables in it or write to it: refuse before touching anything.
+        let mut cols = conn.query("SELECT name FROM pragma_table_info('bans')", ()).await?;
+        let mut names = Vec::new();
+        while let Some(r) = cols.next().await? {
+            names.push(text(&r, 0));
+        }
+        if !names.is_empty() && !names.iter().any(|n| n == "banned_at") {
+            return Err(crate::error::Error::config(format!(
+                "{path} looks like a fail2ban database (table 'bans' has no 'banned_at' column); \
+                 refusing to use it. Pass --db or set dbfile to an oxguard database, and use \
+                 'import-bans' to bring the old bans over"
+            )));
+        }
+        drop(cols);
         for sql in [
             "CREATE TABLE IF NOT EXISTS bans(
                id INTEGER PRIMARY KEY, jail TEXT NOT NULL, ip TEXT NOT NULL,
@@ -407,6 +422,36 @@ mod tests {
         assert_eq!(db.recent_events(2).await.unwrap().len(), 2);
         db.purge(10_000, 100).await.unwrap();
         assert!(db.top(10_000, 99_999, 5).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn refuses_a_fail2ban_database() {
+        let dir = std::env::temp_dir().join(format!("oxg-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f2b.sqlite3");
+        let p = path.to_str().unwrap();
+        {
+            let raw = Builder::new_local(p).build().await.unwrap();
+            let c = raw.connect().unwrap();
+            c.execute(
+                "CREATE TABLE bans(jail TEXT, ip TEXT, timeofban INTEGER, bantime INTEGER, bancount INTEGER, data TEXT)",
+                (),
+            )
+            .await
+            .unwrap();
+        }
+        let err = Db::open(p).await.err().expect("must refuse").to_string();
+        assert!(err.contains("fail2ban database"), "{err}");
+        // and it did not add anything to the foreign file
+        let raw = Builder::new_local(p).build().await.unwrap();
+        let c = raw.connect().unwrap();
+        let mut rows = c
+            .query("SELECT COUNT(*) FROM sqlite_master WHERE name='events'", ())
+            .await
+            .unwrap();
+        let n = int(&rows.next().await.unwrap().unwrap(), 0);
+        assert_eq!(n, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
