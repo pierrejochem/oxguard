@@ -44,7 +44,7 @@ function matches(b, { key, value }, now) {
       if (value === 'permanent') return b.expires_at === null;
       if (value === 'expiring') return b.expires_at !== null && b.expires_at - now < 3600;
       return false;
-    default: return [b.ip, b.jail, b.country, countryName(b.country)].some((x) => (x || '').toLowerCase().includes(value));
+    default: return [b.ip, b.jail, b.country, countryName(b.country), b.message].some((x) => (x || '').toLowerCase().includes(value));
   }
 }
 

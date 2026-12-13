@@ -157,3 +157,55 @@ noscript p { padding: var(--space-6); }
 
 .chips-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-4); }
 .chips-row > .chips { flex: 1; }
+
+/* range selection */
+.chart { touch-action: pan-y pinch-zoom; cursor: crosshair; user-select: none; }
+.chart .sel { fill: var(--text-2); fill-opacity: 0.12; stroke: var(--text-2); stroke-width: 1; }
+.selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-3); font-size: var(--text-sm); }
+.selbar label { display: inline-flex; align-items: center; gap: var(--space-2); }
+.selbar .select { width: auto; }
+.log-tools { padding: var(--space-3) var(--space-4); }
+.logline { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+
+/* log entries: one line per row, the log line opens on demand */
+#history-table td, #history-table th { white-space: nowrap; }
+#history-table .table td.wrap { width: 100%; max-width: 0; white-space: nowrap; }
+.logrow { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.logrow .logline { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logrow .btn { flex: none; }
+.logrow.open { align-items: flex-start; }
+.logrow.open .logline { white-space: pre-wrap; }
+@media (max-width: 640px) {
+  #history-table .table td.wrap { max-width: none; }
+  #history-table td.wrap .logrow { width: 100%; }
+}
+/* mid widths: too narrow for a log column, so the line gets its own row */
+@media (min-width: 641px) and (max-width: 1200px) {
+  #history-table .table, #history-table thead, #history-table tbody { display: block; }
+  #history-table .table tr { display: grid; grid-template-columns: 7rem 6rem 11rem 1fr; border-bottom: 1px solid var(--border); }
+  #history-table .table td { border-bottom: 0; }
+  #history-table .table th:last-child { display: none; }
+  #history-table .table td.wrap { grid-column: 1 / -1; width: auto; max-width: none; min-width: 0; padding-top: 0; }
+}
+
+/* full desktop: chart card and top offenders share one height, the chart absorbs the difference */
+@media (min-width: 1101px) {
+  .overview-top { align-items: stretch; }
+  .overview-top > .card { display: flex; flex-direction: column; }
+  .overview-top > .card > .card-body { flex: 1; display: flex; flex-direction: column; }
+  .overview-top > .card:first-child .card-body > div,
+  .overview-top > .card:first-child .card-body > div > div:first-child,
+  .overview-top > .card:first-child .card-body > div > div:first-child > div { display: flex; flex-direction: column; }
+  .overview-top > .card:first-child .card-body > div,
+  .overview-top > .card:first-child .card-body > div > div:first-child,
+  .overview-top > .card:first-child .card-body > div > div:first-child > div,
+  .overview-top .chart-wrap { flex: 1; }
+  .overview-top .chart-wrap { min-height: 240px; }
+  .overview-top .chart-wrap > .chart { position: absolute; inset: 0 auto auto 0; }
+}
+@media (min-width: 1101px) {
+  /* a short last page of offenders must not make the chart jump */
+  .overview-top > .card { min-height: 33rem; }
+  .overview-top #top-table, .overview-top .card:last-child .card-body > div { flex: 1; display: flex; flex-direction: column; }
+  .overview-top #top-table .pager { margin-top: auto; }
+}

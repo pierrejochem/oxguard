@@ -308,6 +308,7 @@ test('the overview fits 360px with a wide font', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 900 });
   await demo(page);
   await expect(page.locator('.sparkline').first()).toBeVisible();
+  await expect(page.locator('.logrow').first()).toBeVisible();
   await page.addStyleTag({ content: ':root { --font-sans: "DejaVu Sans", Verdana, sans-serif !important; letter-spacing: 0.02em; }' });
   await expect.poll(() => overflow(page)).toBeLessThanOrEqual(0);
 });

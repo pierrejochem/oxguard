@@ -61,11 +61,105 @@ export function overview(root) {
   const win = { v: Number(sessionStorage.getItem('oxguard.win')) || 3600 };
   const tiles = h('div', { class: 'stat-grid' }, [0, 1, 2, 3].map(() => skeletonCard(2)));
   const chartBox = h('div', null, h('span', { class: 'skeleton skeleton-block' }));
+  let chart = null, ts = null, sel = null, entries = [], total = 0, lkind = 'all', query = '', asked = 0, shownTimes = '', announce = false;
+  const logErr = h('div');
+  const selText = h('strong', { 'data-testid': 'range-summary' });
+  // the summary changes with every refresh; only what the user selected is read out
+  const said = h('span', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-testid': 'range-announce' });
+  const fromSel = h('select', { class: 'select select-sm', onChange: () => pick('from') }), toSel = h('select', { class: 'select select-sm', onChange: () => pick('to') });
+  const clearBtn = h('button', { class: 'btn btn-sm', type: 'button', onClick: () => setSel(null) }, 'Clear selection');
+  const selBar = h('div', { class: 'selbar' }, selText, said, h('span', { class: 'spacer' }), h('label', null, 'From ', fromSel), h('label', null, 'To ', toSel), clearBtn,
+    h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onClick: () => logSearch.closest('section').scrollIntoView({ block: 'start' }) }, 'View entries'));
+  const logWhen = h('span', { class: 'muted' });
+  const logChips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Entry kind' });
+  const logSearch = h('input', { class: 'input', type: 'search', 'aria-label': 'Search log entries', placeholder: 'Search: text, jail:sshd, ip:203.0.113.0/24, country:CN', autocomplete: 'off', onInput: debounce((e) => { query = e.target.value; logs.resetPage(); drawLogs(); }, 150) });
+  const open = new Set(); // expanded log lines survive redraws and refreshes
+  const logCell = (r) => {
+    if (r.kind !== 'failure') return h('span', { class: 'muted' }, r.message);
+    const box = h('div', { class: 'logrow' + (open.has(r.id) ? ' open' : '') });
+    const word = h('span', null, open.has(r.id) ? 'Less' : 'More');
+    const btn = h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'data-fk': 'more-' + r.id, 'aria-expanded': String(open.has(r.id)), onClick: () => {
+      const now = !open.has(r.id);
+      if (now) open.add(r.id); else open.delete(r.id);
+      box.classList.toggle('open', now); btn.setAttribute('aria-expanded', String(now)); word.textContent = now ? 'Less' : 'More';
+    } }, word, h('span', { class: 'sr-only' }, ' of this log line'));
+    mount(box, h('span', { class: 'logline' }, r.message), btn);
+    return box;
+  };
+  const logs = dataTable({
+    id: 'history', caption: 'Log entries in the selected time range', sort: { key: 'ts', dir: 'desc' }, pageSize: matchMedia('(max-width: 640px)').matches ? 10 : 25,
+    rowKey: (r) => r.id,
+    empty: () => empty('search', 'No entries', 'Nothing matches in this range.'),
+    columns: [
+      { key: 'ts', label: 'Time', type: 'time', first: 'desc', primary: true, cell: (r) => h('time', { datetime: new Date(r.ts * 1000).toISOString(), title: fmtDateTime(r.ts) }, fmtClock(r.ts)) },
+      { key: 'kind', label: 'Kind', type: 'text', cell: (r) => badge(...KIND_BADGE[r.kind], true) },
+      { key: 'jail', label: 'Jail', type: 'text', cell: (r) => h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(r.jail) }, r.jail) },
+      { key: 'ip', label: 'IP', type: 'ip', cell: (r) => h('span', null, ipCell(r.ip, r.country)) },
+      { key: 'message', label: 'Log line', sortable: false, wrap: true, cell: logCell },
+    ],
+  });
+  const range = () => sel || { from: ts.points[0].t, to: ts.points[ts.points.length - 1].t + ts.step_s };
+  const hm = (t) => fmtClock(t, false);
+  function fillSelects() {
+    const r = range(), times = ts.points.map((p) => p.t), key = times[0] + '/' + times.length + '/' + ts.step_s;
+    // rebuilding an open drop-down would close it, so only when the window moved on
+    if (key !== shownTimes && document.activeElement !== fromSel && document.activeElement !== toSel) {
+      shownTimes = key;
+      const opts = (values) => values.map((v) => h('option', { value: v }, hm(v)));
+      mount(fromSel, opts(times));
+      mount(toSel, opts(times.map((v) => v + ts.step_s)));
+    }
+    fromSel.value = r.from; toSel.value = r.to;
+  }
+  function pick(which) {
+    let from = Number(fromSel.value), to = Number(toSel.value);
+    if (!from && !to) return;
+    if (!from) from = to - ts.step_s;
+    if (!to) to = from + ts.step_s;
+    if (to <= from) { if (which === 'from') to = from + ts.step_s; else from = to - ts.step_s; }
+    setSel({ from, to });
+  }
+  const loadSoon = debounce(() => loadLogs(), 200); // a held arrow key asks once
+  function setSel(next) {
+    if (!next && !sel) return;
+    sel = next; asked++; announce = true;
+    chart.setSelection(sel); fillSelects(); logs.resetPage(); clearBtn.disabled = !sel;
+    loadSoon();
+  }
+  /** The refresh moved the window: cut the selection to what the chart still shows. */
+  function keepInWindow() {
+    const first = ts.points[0].t;
+    if (!sel || sel.from >= first) return;
+    sel = sel.to > first ? { from: first, to: sel.to } : null;
+    chart.setSelection(sel);
+  }
+  function drawLogs() {
+    const n = (k) => (k === 'all' ? entries.length : entries.filter((e) => e.kind === k).length);
+    keepFocus(logChips, () => mount(logChips, KINDS.map((k) => chip([k, ' ', h('strong', null, String(n(k)))], lkind === k, () => { lkind = k; logs.resetPage(); drawLogs(); }, 'lk-' + k))));
+    logs.setRows(filterBans(lkind === 'all' ? entries : entries.filter((e) => e.kind === lkind), query));
+  }
+  async function loadLogs() {
+    const r = range(), mine = ++asked;
+    let res;
+    try { res = await api.history(r.from, r.to, win.v); } catch (e) { if (mine === asked && e.status !== 401) mount(logErr, errorCard(e, loadLogs)); return; }
+    if (mine !== asked) return; // a newer range was asked for meanwhile
+    clear(logErr);
+    entries = res.entries; total = res.total;
+    const label = `${hm(r.from)} to ${hm(r.to)}`;
+    // counted from the chart: the server sends at most 5000 entries
+    const sum = (k) => ts.points.reduce((n, p) => (p.t >= r.from && p.t < r.to ? n + p[k] : n), 0);
+    const summary = `${sel ? label : 'Whole window'}: ${sum('failures')} failures, ${sum('bans')} bans`;
+    selText.textContent = summary;
+    if (announce) { announce = false; said.textContent = summary; }
+    clearBtn.disabled = !sel;
+    logWhen.textContent = label + (total > entries.length ? ` · newest ${entries.length} of ${total}` : '');
+    fillSelects(); drawLogs();
+  }
   const feed = h('ol', { class: 'log', 'aria-label': 'Live events', 'aria-live': 'off' });
   const feedState = h('span', { class: 'badge badge-neutral' }, 'connecting');
   const errBox = h('div');
   const segs = [['3600', '1h'], ['21600', '6h'], ['86400', '24h']].map(([v, l]) =>
-    h('label', null, h('input', { type: 'radio', name: 'win', value: v, checked: String(win.v) === v, onChange: () => { win.v = Number(v); sessionStorage.setItem('oxguard.win', v); loadChart(); } }), h('span', null, l)));
+    h('label', null, h('input', { type: 'radio', name: 'win', value: v, checked: String(win.v) === v, onChange: () => { win.v = Number(v); sessionStorage.setItem('oxguard.win', v); sel = null; asked++; chart?.setSelection(null); logs.resetPage(); loadChart(); } }), h('span', null, l)));
   const seg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Chart window' }, segs);
 
   const top = dataTable({
@@ -90,13 +184,24 @@ export function overview(root) {
   drawKinds();
 
   mount(root, pageHead('Overview', h('span', { class: 'muted', id: 'updated', 'aria-live': 'off' })), errBox, tiles,
-    h('div', { class: 'grid-main' },
-      card('Failures and bans', h('div', null, chartBox), seg),
+    h('div', { class: 'grid-main overview-top' },
+      card('Failures and bans', h('div', null, chartBox, selBar), seg),
       card('Top offenders', topBox, h('span', { class: 'muted' }, 'last hour'), { flush: true })),
+    card('Log entries', h('div', null, logErr, h('div', { class: 'toolbar-row log-tools' }, logSearch, logChips), logs.el), logWhen, { flush: true }),
     card('Live events', h('div', { class: 'feed-scroll', tabindex: '0', role: 'region', 'aria-label': 'Event list' }, feed, h('div', { id: 'feed-empty' }, empty('inbox', 'Waiting for events', 'New failures and bans show up here as they happen.'))), h('div', { class: 'card-tools' }, feedState, kindBox, pauseBtn), { flush: true }));
 
   async function loadChart() {
-    try { mount(chartBox, areaChart(await api.timeseries(win.v))); } catch (e) { mount(chartBox, errorCard(e, loadChart)); }
+    try {
+      const w = win.v, next = await api.timeseries(w);
+      if (w !== win.v) return; // the window was switched meanwhile
+      ts = next;
+      if (chart && chartBox.contains(chart)) chart.update(ts);
+      else mount(chartBox, chart = areaChart(ts, { selection: sel, onSelect: (s) => setSel(s) }));
+      keepInWindow();
+      // a range in the past cannot gain entries, so only a live one is asked for again
+      if (!sel || sel.to > ts.points[ts.points.length - 1].t - ts.step_s || !entries.length) await loadLogs();
+      else fillSelects();
+    } catch (e) { mount(chartBox, errorCard(e, loadChart)); }
   }
   async function loadAll() {
     try {

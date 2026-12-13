@@ -120,6 +120,7 @@ pub fn router(app: App) -> Router {
         .route("/bans", get(bans))
         .route("/top", get(top))
         .route("/timeseries", get(timeseries))
+        .route("/history", get(history))
         .route("/events", get(events))
         .route("/config", get(config))
         .route("/config/jails", post(create_jail))
@@ -323,6 +324,28 @@ async fn timeseries(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
     let step = (window / 60).max(1);
     let pts = a.engine.db().await.timeseries(now(), window, step).await?;
     Ok(Json(json!({ "step_s": step, "points": pts })))
+}
+
+#[derive(Deserialize)]
+struct RangeQ {
+    from: Option<i64>,
+    to: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// The entries behind the chart: `from <= ts < to`, by default the last hour.
+async fn history(State(a): State<App>, Query(q): Query<RangeQ>) -> ApiResult {
+    let to = q.to.unwrap_or_else(|| now() + 1);
+    let from = q.from.unwrap_or_else(|| to.saturating_sub(3600));
+    let (total, rows) = a
+        .engine
+        .db()
+        .await
+        .history(from, to, q.limit.unwrap_or(5000).min(5000))
+        .await?;
+    let mut v = serde_json::to_value(rows).unwrap_or_default();
+    add_country(a.engine.geo(), &mut v);
+    Ok(Json(json!({ "total": total, "entries": v })))
 }
 
 async fn events(State(a): State<App>) -> impl IntoResponse {

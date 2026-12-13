@@ -245,14 +245,16 @@ function niceMax(v) {
 }
 
 /** Overlaid area chart for failures and bans. Redraws on resize. Hover and arrow keys show values. */
-export function areaChart(data, { height = 240, label = 'Failures and bans over time' } = {}) {
-  const pts = data.points || [];
+export function areaChart(data, { height = 240, label = 'Failures and bans over time', selection = null, onSelect } = {}) {
+  let pts = data.points || [], step = data.step_s || 60, sel = selection, anchor = null, drag = null;
   const wrap = h('div', { class: 'chart-wrap' });
   const tip = h('div', { class: 'chart-tip', hidden: true });
   let svg, idx = -1, geo;
 
   function draw() {
-    const W = Math.max(wrap.clientWidth, 260), H = height;
+    // side by side with another card the chart takes the height that is left
+    const fill = wrap.closest('.overview-top') && window.matchMedia('(min-width: 1101px)').matches;
+    const W = Math.max(wrap.clientWidth, 260), H = fill ? Math.max(height, wrap.clientHeight) : height;
     const m = { l: 40, r: 10, t: 12, b: 24 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const maxV = niceMax(Math.max(1, ...pts.map((p) => Math.max(p.failures, p.bans))));
@@ -260,8 +262,8 @@ export function areaChart(data, { height = 240, label = 'Failures and bans over 
     const x = (t) => m.l + ((t - t0) / (t1 - t0 || 1)) * iw;
     const y = (v) => m.t + ih - (v / maxV) * ih;
     geo = { x, y, m, iw, ih, W, H };
-    const old = svg;
-    svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', 'aria-label': `${label}. ${summary()} Use left and right arrow keys to read values.` });
+    const old = svg, hadFocus = old && document.activeElement === old;
+    svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', 'aria-label': `${label}. ${summary()} Left and right arrow keys read values, Shift with arrows selects a range, Enter selects one point, Escape clears.` });
     for (let i = 0; i <= 4; i++) {
       const v = (maxV / 4) * i, yy = y(v);
       svg.append(s('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: yy, y2: yy }), s('text', { x: m.l - 6, y: yy + 4, 'text-anchor': 'end' }, String(Math.round(v * 10) / 10)));
@@ -270,6 +272,11 @@ export function areaChart(data, { height = 240, label = 'Failures and bans over 
     for (let i = 0; i <= ticks && pts.length; i++) {
       const t = t0 + ((t1 - t0) / ticks) * i;
       svg.append(s('text', { x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === ticks ? 'end' : 'middle' }, fmtClock(t, false)));
+    }
+    const range = drag || sel;
+    if (range && pts.length) {
+      const a = Math.max(m.l, x(range.from) - (x(t0 + step) - x(t0)) / 2), b = Math.min(W - m.r, x(range.to - step) + (x(t0 + step) - x(t0)) / 2);
+      if (b > a) svg.append(s('rect', { class: 'sel', x: a, y: m.t, width: Math.max(3, b - a), height: ih }));
     }
     const line = (key) => pts.map((p, i) => (i ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(p[key]).toFixed(1)).join('');
     const area = (key) => pts.length ? line(key) + `L${x(pts[pts.length - 1].t).toFixed(1)} ${y(0)}L${x(pts[0].t).toFixed(1)} ${y(0)}Z` : '';
@@ -284,17 +291,30 @@ export function areaChart(data, { height = 240, label = 'Failures and bans over 
     const d1 = s('circle', { class: 'hover-dot-1', r: 4, visibility: 'hidden' }), d2 = s('circle', { class: 'hover-dot-2', r: 4, visibility: 'hidden' });
     svg.append(hl, d1, d2);
     svg._hover = { hl, d1, d2 };
-    svg.addEventListener('pointermove', (e) => { const r = svg.getBoundingClientRect(); show(nearest(e.clientX - r.left)); });
-    svg.addEventListener('pointerleave', hide);
     svg.addEventListener('blur', hide);
     svg.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { anchor = null; return select(null); }
+      if (e.key === 'Enter') { e.preventDefault(); const i = idx < 0 ? pts.length - 1 : idx; anchor = null; return select(span(i, i)); }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      show(Math.max(0, Math.min(pts.length - 1, (idx < 0 ? pts.length - 1 : idx) + (e.key === 'ArrowLeft' ? -1 : 1))));
+      const from = idx < 0 ? pts.length - 1 : idx;
+      const to = Math.max(0, Math.min(pts.length - 1, from + (e.key === 'ArrowLeft' ? -1 : 1)));
+      if (e.shiftKey) { anchor ??= from; idx = to; select(span(anchor, to)); } else anchor = null;
+      show(to);
     });
     if (old) old.replaceWith(svg); else wrap.prepend(svg);
+    if (hadFocus) svg.focus({ preventScroll: true });
     if (idx >= 0) show(Math.min(idx, pts.length - 1));
   }
+  const span = (i, j) => ({ from: pts[Math.min(i, j)].t, to: pts[Math.max(i, j)].t + step });
+  function select(next) { sel = next; draw(); onSelect && onSelect(sel); }
+  const at = (e) => nearest(e.clientX - svg.getBoundingClientRect().left);
+  // pointer handlers sit on the wrapper: the svg is replaced on every redraw
+  wrap.addEventListener('pointerdown', (e) => { if (e.button || !e.target.closest('svg') || !pts.length) return; anchor = at(e); drag = span(anchor, anchor); wrap.setPointerCapture(e.pointerId); draw(); show(anchor); });
+  wrap.addEventListener('pointermove', (e) => { if (!pts.length) return; const i = at(e); if (drag) { drag = span(anchor, i); idx = i; draw(); } show(i); });
+  wrap.addEventListener('pointerup', () => { if (!drag) return; const next = drag; drag = null; anchor = null; select(next); });
+  wrap.addEventListener('pointercancel', () => { drag = null; anchor = null; draw(); });
+  wrap.addEventListener('pointerleave', () => { if (!drag) hide(); });
   function summary() {
     const f = pts.reduce((a, p) => a + p.failures, 0), b = pts.reduce((a, p) => a + p.bans, 0);
     return `${f} failures and ${b} bans in this window.`;
@@ -326,7 +346,10 @@ export function areaChart(data, { height = 240, label = 'Failures and bans over 
   ro.observe(wrap);
   if (!pts.length) return empty('inbox', 'No data in this window', 'Nothing has been logged yet.');
   requestAnimationFrame(draw);
-  return h('div', null, wrap, h('ul', { class: 'legend', style: 'margin-top:8px' }, h('li', null, h('span', { class: 'swatch' }), 'Failures'), h('li', null, h('span', { class: 'swatch swatch-2' }), 'Bans'), h('li', null, h('span', { class: 'swatch swatch-hl' }), 'Peak')));
+  const out = h('div', null, wrap, h('ul', { class: 'legend', style: 'margin-top:8px' }, h('li', null, h('span', { class: 'swatch' }), 'Failures'), h('li', null, h('span', { class: 'swatch swatch-2' }), 'Bans'), h('li', null, h('span', { class: 'swatch swatch-hl' }), 'Peak')));
+  out.update = (next) => { pts = next.points || []; step = next.step_s || step; if (!drag) draw(); };
+  out.setSelection = (next) => { sel = next; draw(); };
+  return out;
 }
 
 export function sparkline(values) {

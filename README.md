@@ -48,7 +48,7 @@ Set `OXGUARD_TOKEN` (16+ characters) to supply your own. Without the token the A
 
 ## Dashboard and API
 
-Views: Overview (tiles, failures and bans chart, top offenders, live events), Jails, Bans, Filter tester,
+Views: Overview (tiles, failures and bans chart, top offenders, log entries for a selected range, live events), Jails, Bans, Filter tester,
 Configuration (edit jails, validate, reload) and Settings. `Ctrl/Cmd+K` or `/` opens a command palette.
 Tables are paginated, and the ban list accepts queries such as `jail:sshd country:CN failures:>5`
 (also `ip:203.0.113.0/24` and `is:permanent`); the query is kept in the URL. The layout works on phones,
@@ -60,6 +60,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Route | Purpose |
 |---|---|
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
+| `GET /history?from&to&limit` | failures with their log line, bans and unbans in a time range (epoch seconds, default the last hour, at most 5000) |
 | `GET /events` | live event stream (SSE) |
 | `POST /jails/{name}/ban`, `/unban`, `/flush`, `/start`, `/stop` | control |
 | `GET /config`, `POST /config/jails`, `PUT`/`DELETE /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
