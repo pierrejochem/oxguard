@@ -117,6 +117,8 @@ impl Db {
                id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL,
                jail TEXT NOT NULL, ip TEXT NOT NULL, message TEXT NOT NULL)",
             "CREATE INDEX IF NOT EXISTS events_ts ON events(ts)",
+            // actions that were started and not stopped again, to clean up after a crash
+            "CREATE TABLE IF NOT EXISTS started_actions(jail TEXT NOT NULL, action TEXT NOT NULL)",
         ] {
             conn.execute(sql, ()).await?;
         }
@@ -413,6 +415,41 @@ impl Db {
             }
         }
         Ok((total, out))
+    }
+
+    /// Remember whether `action` of `jail` is set up (`actionstart` ran, `actionstop` did not).
+    pub async fn set_started(&self, jail: &str, action: &str, started: bool) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM started_actions WHERE jail=?1 AND action=?2",
+                params![jail, action],
+            )
+            .await?;
+        if started {
+            self.conn
+                .execute(
+                    "INSERT INTO started_actions(jail,action) VALUES(?1,?2)",
+                    params![jail, action],
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The actions of `jail` that are still marked as set up.
+    pub async fn started_actions(&self, jail: &str) -> Result<Vec<String>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT action FROM started_actions WHERE jail=?1",
+                params![jail],
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(text(&r, 0));
+        }
+        Ok(out)
     }
 
     /// Delete history older than `age` seconds.

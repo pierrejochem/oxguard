@@ -122,3 +122,42 @@ fn an_open_live_feed_does_not_block_shutdown() {
     assert_stops_cleanly(child, &dir);
     drop(feed);
 }
+
+/// Start, end the daemon with `how`, start again; returns what the action commands did.
+fn restart_after(name: &str, how: &str) -> String {
+    let dir = config(name);
+    let d = dir.display();
+    std::fs::write(
+        dir.join("action.d/mark.conf"),
+        format!(
+            "[Definition]\nactionstart = echo start >> {d}/calls; touch {d}/started\nactionstop = echo stop >> {d}/calls\n"
+        ),
+    )
+    .unwrap();
+    // the daemon has to remember across processes, so no in-memory database
+    std::fs::write(
+        dir.join("fail2ban.conf"),
+        format!("[Definition]\ndbfile = {d}/oxguard.db\n"),
+    )
+    .unwrap();
+    let (mut first, _) = start(&dir);
+    signal(&first, how);
+    first.wait().unwrap();
+    let (mut second, _) = start(&dir);
+    let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+    second.kill().unwrap();
+    second.wait().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    calls
+}
+
+/// Without a clean stop the firewall rules are still there, and `actionstart` would add them again.
+#[test]
+fn a_start_after_a_kill_runs_actionstop_first() {
+    assert_eq!(restart_after("kill", "KILL"), "start\nstop\nstart\n");
+}
+
+#[test]
+fn a_start_after_a_clean_stop_runs_nothing_extra() {
+    assert_eq!(restart_after("clean", "TERM"), "start\nstop\nstart\n");
+}
