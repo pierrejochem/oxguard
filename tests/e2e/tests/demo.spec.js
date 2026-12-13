@@ -166,6 +166,18 @@ test.describe('navigation', () => {
     await expect(page.getByRole('button', { name: 'Expand navigation' })).toBeVisible();
   });
 
+  // The theme rules that swap the dark and light logo must not bring the wordmark back.
+  for (const [name, scheme, saved] of [['dark', 'dark', null], ['light', 'dark', 'light'], ['system light', 'light', null]]) {
+    test(`the collapsed rail shows only the mark, ${name} theme`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript((t) => { localStorage.setItem('oxguard.rail', '1'); if (t) localStorage.setItem('oxguard.theme', t); }, saved);
+      await demo(page);
+      const rail = page.getByRole('complementary', { name: 'Primary' });
+      await expect(rail.locator('.brand-mark')).toBeVisible();
+      await expect(rail.locator('.brand-full:visible')).toHaveCount(0);
+    });
+  }
+
   test('live events filter by kind and pause', async ({ page }) => {
     await demo(page);
     const feed = page.getByRole('list', { name: 'Live events' });

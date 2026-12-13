@@ -21,7 +21,8 @@ body {
 .rail-status { margin-top: auto; padding: var(--space-3); border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface-solid); font-size: var(--text-xs); }
 .shell[data-rail="collapsed"] .rail { padding-left: var(--space-2); padding-right: var(--space-2); }
 .shell[data-rail="collapsed"] .rail-head { flex-direction: column; }
-.shell[data-rail="collapsed"] .brand-full { display: none !important; }
+/* img.brand-full outranks the theme rules that show .logo-dark or .logo-light */
+.shell[data-rail="collapsed"] .brand img.brand-full { display: none !important; }
 .shell[data-rail="collapsed"] .brand-mark { display: block !important; }
 .shell[data-rail="collapsed"] .nav a { justify-content: center; padding: 0; }
 .shell[data-rail="collapsed"] .nav-text, .shell[data-rail="collapsed"] .nav-count, .shell[data-rail="collapsed"] .rail-status .extra { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
