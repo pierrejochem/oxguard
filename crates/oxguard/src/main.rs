@@ -3,6 +3,8 @@
 
 mod clock;
 mod engine;
+#[allow(dead_code)]
+mod geoip;
 mod journal;
 mod pickle;
 mod socket;
