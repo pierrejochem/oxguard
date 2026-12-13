@@ -14,9 +14,11 @@ use clap::{Parser, Subcommand};
 use oxguard_core::action::ShellRunner;
 use oxguard_core::filter::{Filter, FilterDef, Outcome, UseDns};
 use oxguard_core::ini::{ConfigDir, Options};
+use std::future::IntoFuture;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::signal::unix::{signal, SignalKind};
 
 #[derive(Parser)]
 #[command(
@@ -297,16 +299,38 @@ async fn run(
         env!("CARGO_PKG_VERSION"),
         token_file.display()
     );
-    let shutdown = async move {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = quit.notified() => {}
+    // `systemctl stop` and `restart` send SIGTERM: without handling it, `actionstop` never runs
+    let mut term = match signal(SignalKind::terminate()) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot handle SIGTERM: {e}");
+            engine.shutdown().await;
+            return 1;
         }
     };
-    if let Err(e) = axum::serve(listener, web::router(app))
-        .with_graceful_shutdown(shutdown)
-        .await
-    {
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone();
+    let server = axum::serve(listener, web::router(app))
+        .with_graceful_shutdown(async move { stopped.notified().await })
+        .into_future();
+    tokio::pin!(server);
+    let finished = tokio::select! {
+        r = &mut server => Some(r),
+        _ = tokio::signal::ctrl_c() => None,
+        _ = term.recv() => None,
+        _ = quit.notified() => None,
+    };
+    let result = match finished {
+        Some(r) => r,
+        None => {
+            stop.notify_one();
+            // a dashboard's live feed never ends by itself: give requests a moment, then go on
+            tokio::time::timeout(std::time::Duration::from_secs(2), server)
+                .await
+                .unwrap_or(Ok(()))
+        }
+    };
+    if let Err(e) = result {
         eprintln!("server error: {e}");
     }
     engine.shutdown().await;
