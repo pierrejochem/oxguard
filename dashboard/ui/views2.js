@@ -294,13 +294,14 @@ export function configView(root, params) {
     const g = cfg.global || {};
     const ll = h('select', { class: 'select', id: 'g-ll' }, LOGLEVELS.map((l) => h('option', { value: l, selected: l === String(g.loglevel || '').toUpperCase() }, l)));
     const pg = h('input', { class: 'input mono', id: 'g-pg', value: g.dbpurgeage || '', autocomplete: 'off' });
+    const geo = h('select', { class: 'select', id: 'g-geo' }, [['off', 'Off'], ['maxmind', 'Local database'], ['ip-api', 'ip-api.com']].map(([v, l]) => h('option', { value: v, selected: v === (g.geoip || 'maxmind') }, l)));
     const err = h('div', { class: 'field-error', role: 'status' });
     return h('form', { novalidate: true, onSubmit: async (e) => {
       e.preventDefault();
       if (!TIME_RE.test(pg.value.trim())) { err.textContent = hintFor.time(''); pg.setAttribute('aria-invalid', 'true'); return pg.focus(); }
       err.textContent = ''; pg.setAttribute('aria-invalid', 'false');
-      try { await api.putGlobalConfig({ loglevel: ll.value, dbpurgeage: pg.value.trim() }); toast('Global settings saved.'); } catch (x) { toast(x.status === 404 || x.status === 405 ? 'This build cannot save global settings yet.' : x.message, 'error'); }
-    } }, card('Global settings', h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, field('Log level', ll, 'Verbosity of the daemon log.', 'g-ll'), h('div', null, field('Database purge age', pg, 'How long history is kept. Example: 1d, 7d.', 'g-pg'), err)), h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save global settings')))));
+      try { await api.putGlobalConfig({ loglevel: ll.value, dbpurgeage: pg.value.trim(), geoip: geo.value }); toast('Global settings saved.'); } catch (x) { toast(x.status === 404 || x.status === 405 ? 'This build cannot save global settings yet.' : x.message, 'error'); }
+    } }, card('Global settings', h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, field('Log level', ll, 'Verbosity of the daemon log.', 'g-ll'), h('div', null, field('Database purge age', pg, 'How long history is kept. Example: 1d, 7d.', 'g-pg'), err), field('Country lookup', geo, 'ip-api.com receives looked-up IP addresses over unencrypted HTTP. Free for non-commercial use only. The database path is set in the config file (geoip_db).', 'g-geo')), h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save global settings')))));
   }
   load();
   return () => {};

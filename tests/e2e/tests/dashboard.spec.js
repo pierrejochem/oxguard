@@ -137,3 +137,21 @@ test('overview counts the ban and the filter tester matches ssh failures', async
   await expect(page.getByText('1 matched')).toBeVisible();
   await expect(page.getByText('1 not matched')).toBeVisible();
 });
+
+test('shows the country next to a banned IP', async ({ page }) => {
+  const ip = '81.2.69.142'; // GB in GeoIP2-Country-Test.mmdb
+  await signedIn(page, '#/jails/e2e');
+  await page.getByLabel('IP address').fill(ip);
+  await page.getByRole('button', { name: 'Ban IP' }).click();
+  await page.getByRole('dialog', { name: `Ban ${ip}?` }).getByRole('button', { name: 'Ban IP' }).click();
+
+  const row = page.getByRole('row').filter({ hasText: ip });
+  const country = row.locator('abbr');
+  await expect(country).toHaveText('GB');
+  await expect(country).toHaveAttribute('title', 'United Kingdom');
+  await expect(country).toHaveAttribute('aria-label', 'United Kingdom');
+
+  await page.getByRole('button', { name: `Unban ${ip} from e2e` }).click();
+  await page.getByRole('dialog', { name: `Unban ${ip}?` }).getByRole('button', { name: 'Unban' }).click();
+  await expect(row).toHaveCount(0);
+});

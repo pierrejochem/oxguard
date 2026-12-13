@@ -95,7 +95,7 @@ export function overview(root) {
       mount(topBox, h('div', { class: 'table-wrap' }, h('table', { class: 'table table-compact' },
         h('caption', { class: 'sr-only' }, 'Top offending IP addresses in the last hour'),
         h('thead', null, sortHead(topCols, st, (k) => { topSort = nextSort(topSort, topCols, k); renderTop(); })),
-        h('tbody', null, sorted.map((r) => h('tr', null, h('td', null, ipCell(r.ip)), h('td', { class: 'num' }, fmtNum(r.failures)), h('td', { class: 'num' }, fmtNum(r.bans)), h('td', null, timeEl(r.last_seen))))))));
+        h('tbody', null, sorted.map((r) => h('tr', null, h('td', null, ipCell(r.ip, r.country)), h('td', { class: 'num' }, fmtNum(r.failures)), h('td', { class: 'num' }, fmtNum(r.bans)), h('td', null, timeEl(r.last_seen))))))));
     });
   }
   function addEvent(ev) {
@@ -203,7 +203,7 @@ export function jailDetail(root, params) {
     mount(box, h('div', { class: 'table-wrap', style: '--table-max-h:420px' }, h('table', { class: 'table' },
       h('caption', { class: 'sr-only' }, 'Banned IP addresses in ' + j.name),
       h('thead', null, h('tr', null, ['IP', 'Banned', 'Expires in', 'Failures', ''].map((t, i) => h('th', { scope: 'col', class: i === 3 ? 'num' : null }, t)))),
-      h('tbody', null, j.banned.map((b) => h('tr', null, h('td', null, ipCell(b.ip)), h('td', null, timeEl(b.banned_at)), h('td', null, b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at)), h('td', { class: 'num' }, fmtNum(b.failures)),
+      h('tbody', null, j.banned.map((b) => h('tr', null, h('td', null, ipCell(b.ip, b.country)), h('td', null, timeEl(b.banned_at)), h('td', null, b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at)), h('td', { class: 'num' }, fmtNum(b.failures)),
         h('td', { class: 'actions' }, unbanButton(b, () => load(true)))))))));
   }
   return poll(() => load(false));
@@ -248,7 +248,7 @@ export function bans(root) {
       mount(box, h('section', { class: 'card card-flush', 'aria-label': 'Active bans' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap', style: '--table-max-h:70vh' }, h('table', { class: 'table' },
         h('caption', { class: 'sr-only' }, 'Active bans across all jails'),
         h('thead', null, sortHead(banCols, banSort, (k) => { banSort = nextSort(banSort, banCols, k); drawBans(); })),
-        h('tbody', null, rows.map((b) => h('tr', null, h('td', null, ipCell(b.ip)), h('td', null, h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(b.jail) }, b.jail)),
+        h('tbody', null, rows.map((b) => h('tr', null, h('td', null, ipCell(b.ip, b.country)), h('td', null, h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(b.jail) }, b.jail)),
           h('td', null, timeEl(b.banned_at, fmtDateTime(b.banned_at))), h('td', null, b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at)), h('td', { class: 'num' }, fmtNum(b.failures)),
           h('td', { class: 'actions' }, b.matches && b.matches.length ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onClick: () => showMatches(b) }, 'Log lines') : null, ' ', unbanButton(b, load))))))))));
     });
