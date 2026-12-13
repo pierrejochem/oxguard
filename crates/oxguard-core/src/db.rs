@@ -289,7 +289,7 @@ impl Db {
             .conn
             .query(
                 "SELECT ts, kind FROM events WHERE ts>=?1 AND (kind='failure' OR kind='ban')",
-                params![start],
+                params![first],
             )
             .await?;
         while let Some(r) = rows.next().await? {
@@ -358,6 +358,42 @@ impl Db {
         Ok(out)
     }
 
+    /// Failures, bans and unbans with `from <= ts < to`, newest first, and how many there are
+    /// before `limit` is applied.
+    pub async fn history(&self, from: i64, to: i64, limit: usize) -> Result<(usize, Vec<Event>)> {
+        const WHERE: &str =
+            "FROM events WHERE ts>=?1 AND ts<?2 AND kind IN ('failure','ban','unban')";
+        let mut rows = self
+            .conn
+            .query(format!("SELECT COUNT(*) {WHERE}"), params![from, to])
+            .await?;
+        let total = match rows.next().await? {
+            Some(r) => usize::try_from(int(&r, 0)).unwrap_or(0),
+            None => 0,
+        };
+        drop(rows);
+        let mut rows = self
+            .conn
+            .query(
+                format!(
+                    "SELECT ts,kind,jail,ip,message {WHERE} ORDER BY ts DESC, id DESC LIMIT ?3"
+                ),
+                params![from, to, limit as i64],
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(Event {
+                ts: int(&r, 0),
+                kind: text(&r, 1),
+                jail: text(&r, 2),
+                ip: text(&r, 3),
+                message: text(&r, 4),
+            });
+        }
+        Ok((total, out))
+    }
+
     /// Delete history older than `age` seconds.
     pub async fn purge(&self, now: i64, age: i64) -> Result<()> {
         let cutoff = now - age;
@@ -424,6 +460,38 @@ mod tests {
         assert_eq!(db.recent_events(2).await.unwrap().len(), 2);
         db.purge(10_000, 100).await.unwrap();
         assert!(db.top(10_000, 99_999, 5).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn history_returns_entries_of_a_range_newest_first() {
+        let db = Db::memory().await.unwrap();
+        for (t, kind) in [
+            (99, "failure"),
+            (100, "failure"),
+            (110, "start"),
+            (120, "ban"),
+            (130, "unban"),
+            (200, "failure"),
+        ] {
+            db.log_event(&ev(t, kind, "192.0.2.1")).await.unwrap();
+        }
+        // from is included, to is not; jail start/stop/reload events are not entries
+        let (total, rows) = db.history(100, 200, 10).await.unwrap();
+        assert_eq!(total, 3);
+        let seen: Vec<_> = rows.iter().map(|e| (e.ts, e.kind.as_str())).collect();
+        assert_eq!(seen, [(130, "unban"), (120, "ban"), (100, "failure")]);
+        // the total counts what the limit cuts off
+        let (total, rows) = db.history(100, 200, 1).await.unwrap();
+        assert_eq!((total, rows.len(), rows[0].ts), (3, 1, 130));
+    }
+
+    #[tokio::test]
+    async fn timeseries_counts_the_whole_first_bucket() {
+        let db = Db::memory().await.unwrap();
+        // window starts at 80, its first bucket at 60
+        db.log_event(&ev(70, "failure", "192.0.2.1")).await.unwrap();
+        let ts = db.timeseries(200, 120, 60).await.unwrap();
+        assert_eq!((ts[0].t, ts[0].failures), (60, 1));
     }
 
     #[tokio::test]

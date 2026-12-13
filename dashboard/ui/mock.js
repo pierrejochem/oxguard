@@ -111,6 +111,7 @@ function jailOptions(j) {
 function jailView(j) { const { extra, ...pub } = j; return pub; }
 
 // ---------- time series ----------
+const LOADED = now(); // the burst stays put, so a selected range keeps its counts
 function hashNoise(n) { let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
 function series(window) {
   const step = window <= 3600 ? 60 : window <= 21600 ? 300 : 900;
@@ -120,12 +121,44 @@ function series(window) {
     const t = end - i * step, k = t / step;
     const hour = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60;
     const base = 2.2 + 1.6 * Math.sin((hour / 24) * Math.PI * 2 - 1.2);
-    const burst = Math.exp(-Math.pow((t - (end - window * 0.35)) / (window * 0.04), 2)) * 14;
+    const burst = Math.exp(-Math.pow((t - (LOADED - window * 0.35)) / (window * 0.04), 2)) * 14;
     const failures = Math.max(0, Math.round((base + burst) * (step / 60) * (0.5 + hashNoise(k)) ));
     const bans = failures > 7 * (step / 60) ? Math.round(failures / 8) : hashNoise(k + 7) > 0.8 ? 1 : 0;
     pts.push({ t, failures, bans });
   }
   return { step_s: step, points: pts };
+}
+
+// ---------- history ----------
+function logLine(jail, ip, ts, n) {
+  const d = new Date(ts * 1000), p = (v) => String(v).padStart(2, '0');
+  const hms = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const mon = d.toLocaleString('en', { month: 'short' }), day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const u = users[n % users.length], port = 40000 + (n * 311) % 20000;
+  if (jail === 'sshd') return `${mon} ${String(d.getDate()).padStart(2)} ${hms} web-01 sshd[${4100 + (n % 900)}]: Failed password for ${n % 2 ? 'invalid user ' : ''}${u} from ${ip} port ${port} ssh2`;
+  if (jail === 'nginx-http-auth') return `${day.replaceAll('-', '/')} ${hms} [error] 812#812: *${900 + (n % 500)} user "${u}": password mismatch, client: ${ip}, server: example.net, request: "GET /admin HTTP/1.1"`;
+  if (jail === 'nginx-botsearch') return `${ip} - - [${p(d.getDate())}/${mon}/${d.getFullYear()}:${hms} +0000] "GET /${['wp-login.php', '.env', 'xmlrpc.php', 'phpmyadmin/'][n % 4]} HTTP/1.1" 404 146 "-" "Mozilla/5.0"`;
+  if (jail === 'postfix-sasl') return `${mon} ${String(d.getDate()).padStart(2)} ${hms} mx-01 postfix/smtpd[2210]: warning: unknown[${ip}]: SASL LOGIN authentication failed: UGFzc3dvcmQ6`;
+  return `${day} ${hms},000 oxguard.actions [1]: NOTICE [sshd] Ban ${ip}`;
+}
+function history(from, to, window) {
+  const { step_s, points } = series(window), out = [];
+  const JAILS = ['sshd', 'sshd', 'sshd', 'sshd', 'nginx-http-auth', 'nginx-botsearch', 'nginx-botsearch', 'postfix-sasl'];
+  for (const pt of points) {
+    if (pt.t < from || pt.t >= to) continue;
+    const add = (kind, i, k) => {
+      const h1 = hashNoise(pt.t + i * 7919 + k), h2 = hashNoise(pt.t + i * 104729 + k);
+      const ip = ipPool[h1 < 0.5 ? Math.floor(h2 * 8) : Math.floor(h2 * 60)], jail = JAILS[Math.floor(hashNoise(pt.t + i + k * 31) * JAILS.length)];
+      const ts = pt.t + Math.floor(h1 * Math.max(0, Math.min(step_s, LOADED - pt.t))); // never moves on refresh, never ahead of now
+      const message = kind === 'failure' ? logLine(jail, ip, ts, Math.floor(h2 * 100000)) : kind === 'ban' ? `banned after ${4 + (i % 4)} failures` : 'ban expired';
+      out.push({ id: `${kind}-${pt.t}-${i}`, ts, kind, jail, ip, country: countryOf(ip), message });
+    };
+    for (let i = 0; i < pt.failures; i++) add('failure', i, 1);
+    for (let i = 0; i < pt.bans; i++) add('ban', i, 2);
+    if (hashNoise(pt.t + 3) > 0.93) add('unban', 0, 3);
+  }
+  out.sort((a, b) => b.ts - a.ts);
+  return { total: out.length, entries: out.slice(0, 5000) };
 }
 
 // ---------- events ----------
@@ -137,7 +170,7 @@ setInterval(() => {
   const j = pick(active), ip = pick(ipPool), r = R();
   if (r < 0.7) {
     failuresTotal++; j.total_failed++;
-    emit({ ts: now(), kind: 'failure', jail: j.name, ip, message: `Found ${ip} (${matchLines(j.name, ip, 1)[0].slice(0, 90)})` });
+    emit({ ts: now(), kind: 'failure', jail: j.name, ip, message: logLine(j.name, ip, now(), Math.floor(R() * 100000)) });
   } else if (r < 0.9) {
     if (bans.some((b) => b.ip === ip && b.jail === j.name)) return;
     addBan(j.name, ip, 0, j.maxretry); bansTotal++; j.total_banned++; recount();
@@ -285,6 +318,7 @@ export async function handle(method, path, body) {
     return ok(ipPool.slice(0, 14).map((ip, i) => ({ ip, country: countryOf(ip), failures: Math.round(60 / (i + 1.4)) + (i % 3), bans: Math.max(0, 3 - Math.floor(i / 3)), last_seen: now() - 40 * (i + 1) - (i * 137) % 600 })).sort((a, b) => b.failures - a.failures).slice(0, lim));
   }
   if (method === 'GET' && p === '/timeseries') return ok(series(+q.get('window') || 3600));
+  if (method === 'GET' && p === '/history') return ok(history(+q.get('from'), +q.get('to'), +q.get('window') || 3600));
   if (method === 'GET' && p === '/config') {
     const cj = {};
     for (const j of Object.values(jails)) cj[j.name] = jailOptions(j);

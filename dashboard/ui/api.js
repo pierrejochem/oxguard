@@ -67,6 +67,7 @@ export const api = {
   bans: ({ q = '', jail = '', limit = 500 } = {}) => request('GET', '/bans' + qs({ q, jail, limit })),
   top: (limit = 10, window = 3600) => request('GET', '/top' + qs({ limit, window })),
   timeseries: (window = 3600) => request('GET', '/timeseries' + qs({ window })),
+  history: (from, to, window) => request('GET', '/history' + qs({ from, to, window })), // window only steers the demo data
   config: () => request('GET', '/config'),
   putJailConfig: (n, options) => request('PUT', '/config/jails/' + enc(n), { options }),
   createJail: (name, options) => request('POST', '/config/jails', { name, options }),

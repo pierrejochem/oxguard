@@ -138,6 +138,21 @@ test('overview counts the ban and the filter tester matches ssh failures', async
   await expect(page.getByText('1 not matched')).toBeVisible();
 });
 
+test('lists the log lines behind the chart, only with the token', async ({ page, request }) => {
+  expect((await request.get('/api/v1/history')).status()).toBe(401);
+  const now = Math.floor(Date.now() / 1000);
+  const res = await request.get(`/api/v1/history?from=${now - 3600}&to=${now + 60}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  const body = await res.json();
+  expect(body.total).toBeGreaterThanOrEqual(4);
+  expect(body.entries.map((e) => e.kind)).toContain('failure');
+
+  await signedIn(page);
+  const card = page.getByRole('region', { name: 'Log entries' });
+  await card.getByRole('searchbox', { name: 'Search log entries' }).fill(`${QUIET_IP} invalid user admin`);
+  await expect(card.locator('.logline')).toHaveCount(1);
+  await expect(card.locator('.logline')).toContainText(`Failed password for invalid user admin from ${QUIET_IP} port 5001`);
+});
+
 test('shows the country next to a banned IP', async ({ page }) => {
   const ip = '81.2.69.142'; // GB in GeoIP2-Country-Test.mmdb
   await signedIn(page, '#/jails/e2e');
