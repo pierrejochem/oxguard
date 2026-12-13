@@ -345,13 +345,37 @@ impl Engine {
         ban: Option<Ban>,
         restored: bool,
     ) {
+        let name = &jail.cfg.name;
+        // still marked at start: the last process ended without `actionstop` (crash, SIGKILL)
+        let leftover = if what == "start" {
+            let db = self.0.db.lock().await;
+            db.started_actions(name).await.unwrap_or_else(|e| {
+                eprintln!("db: {e}");
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
         for a in &jail.actions {
             if restored && a.norestored() {
                 continue;
             }
+            let action = a.name.clone();
+            let stale = leftover.contains(&action);
+            if what == "start" {
+                // marked before it runs, so a crash in the middle is covered too
+                self.mark_started(name, &action, true).await;
+            }
             let (a, runner, ban) = (a.clone(), self.0.runner.clone(), ban.clone());
             let res = tokio::task::spawn_blocking(move || match (what, &ban) {
-                ("start", _) => a.start(&*runner),
+                ("start", _) => {
+                    // `actionstart` adds its rules again: clear the old ones first. Failing is
+                    // fine, after a reboot there is nothing left to remove.
+                    if stale {
+                        let _ = a.stop(&*runner);
+                    }
+                    a.start(&*runner)
+                }
                 ("stop", _) => a.stop(&*runner),
                 ("ban", Some(b)) => a.ban(&*runner, b),
                 ("unban", Some(b)) => a.unban(&*runner, b),
@@ -359,10 +383,26 @@ impl Engine {
                 _ => Ok(()),
             })
             .await;
+            if what == "stop" && matches!(res, Ok(Ok(()))) {
+                self.mark_started(name, &action, false).await;
+            }
             if let Ok(Err(e)) = res {
                 self.0.metrics.action_errors.fetch_add(1, Ordering::Relaxed);
                 eprintln!("action error in {}: {e}", jail.cfg.name);
             }
+        }
+    }
+
+    async fn mark_started(&self, jail: &str, action: &str, started: bool) {
+        if let Err(e) = self
+            .0
+            .db
+            .lock()
+            .await
+            .set_started(jail, action, started)
+            .await
+        {
+            eprintln!("db: {e}");
         }
     }
 
