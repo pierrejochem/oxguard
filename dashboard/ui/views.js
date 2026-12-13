@@ -61,12 +61,14 @@ export function overview(root) {
   const win = { v: Number(sessionStorage.getItem('oxguard.win')) || 3600 };
   const tiles = h('div', { class: 'stat-grid' }, [0, 1, 2, 3].map(() => skeletonCard(2)));
   const chartBox = h('div', null, h('span', { class: 'skeleton skeleton-block' }));
-  let chart = null, ts = null, sel = null, entries = [], total = 0, lkind = 'all', query = '', asked = 0, shownTimes = '';
+  let chart = null, ts = null, sel = null, entries = [], total = 0, lkind = 'all', query = '', asked = 0, shownTimes = '', announce = false;
   const logErr = h('div');
-  const selText = h('strong', { 'aria-live': 'polite', 'data-testid': 'range-summary' });
+  const selText = h('strong', { 'data-testid': 'range-summary' });
+  // the summary changes with every refresh; only what the user selected is read out
+  const said = h('span', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-testid': 'range-announce' });
   const fromSel = h('select', { class: 'select select-sm', onChange: () => pick('from') }), toSel = h('select', { class: 'select select-sm', onChange: () => pick('to') });
   const clearBtn = h('button', { class: 'btn btn-sm', type: 'button', onClick: () => setSel(null) }, 'Clear selection');
-  const selBar = h('div', { class: 'selbar' }, selText, h('span', { class: 'spacer' }), h('label', null, 'From ', fromSel), h('label', null, 'To ', toSel), clearBtn,
+  const selBar = h('div', { class: 'selbar' }, selText, said, h('span', { class: 'spacer' }), h('label', null, 'From ', fromSel), h('label', null, 'To ', toSel), clearBtn,
     h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onClick: () => logSearch.closest('section').scrollIntoView({ block: 'start' }) }, 'View entries'));
   const logWhen = h('span', { class: 'muted' });
   const logChips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Entry kind' });
@@ -111,10 +113,26 @@ export function overview(root) {
   }
   function pick(which) {
     let from = Number(fromSel.value), to = Number(toSel.value);
+    if (!from && !to) return;
+    if (!from) from = to - ts.step_s;
+    if (!to) to = from + ts.step_s;
     if (to <= from) { if (which === 'from') to = from + ts.step_s; else from = to - ts.step_s; }
     setSel({ from, to });
   }
-  function setSel(next) { sel = next; chart.setSelection(sel); fillSelects(); logs.resetPage(); loadLogs(); }
+  const loadSoon = debounce(() => loadLogs(), 200); // a held arrow key asks once
+  function setSel(next) {
+    if (!next && !sel) return;
+    sel = next; asked++; announce = true;
+    chart.setSelection(sel); fillSelects(); logs.resetPage(); clearBtn.disabled = !sel;
+    loadSoon();
+  }
+  /** The refresh moved the window: cut the selection to what the chart still shows. */
+  function keepInWindow() {
+    const first = ts.points[0].t;
+    if (!sel || sel.from >= first) return;
+    sel = sel.to > first ? { from: first, to: sel.to } : null;
+    chart.setSelection(sel);
+  }
   function drawLogs() {
     const n = (k) => (k === 'all' ? entries.length : entries.filter((e) => e.kind === k).length);
     keepFocus(logChips, () => mount(logChips, KINDS.map((k) => chip([k, ' ', h('strong', null, String(n(k)))], lkind === k, () => { lkind = k; logs.resetPage(); drawLogs(); }, 'lk-' + k))));
@@ -128,8 +146,11 @@ export function overview(root) {
     clear(logErr);
     entries = res.entries; total = res.total;
     const label = `${hm(r.from)} to ${hm(r.to)}`;
-    const summary = `${sel ? label : 'Whole window'}: ${entries.filter((e) => e.kind === 'failure').length} failures, ${entries.filter((e) => e.kind === 'ban').length} bans`;
-    if (selText.textContent !== summary) selText.textContent = summary; // or it is announced on every refresh
+    // counted from the chart: the server sends at most 5000 entries
+    const sum = (k) => ts.points.reduce((n, p) => (p.t >= r.from && p.t < r.to ? n + p[k] : n), 0);
+    const summary = `${sel ? label : 'Whole window'}: ${sum('failures')} failures, ${sum('bans')} bans`;
+    selText.textContent = summary;
+    if (announce) { announce = false; said.textContent = summary; }
     clearBtn.disabled = !sel;
     logWhen.textContent = label + (total > entries.length ? ` · newest ${entries.length} of ${total}` : '');
     fillSelects(); drawLogs();
@@ -138,7 +159,7 @@ export function overview(root) {
   const feedState = h('span', { class: 'badge badge-neutral' }, 'connecting');
   const errBox = h('div');
   const segs = [['3600', '1h'], ['21600', '6h'], ['86400', '24h']].map(([v, l]) =>
-    h('label', null, h('input', { type: 'radio', name: 'win', value: v, checked: String(win.v) === v, onChange: () => { win.v = Number(v); sessionStorage.setItem('oxguard.win', v); sel = null; chart?.setSelection(null); logs.resetPage(); loadChart(); } }), h('span', null, l)));
+    h('label', null, h('input', { type: 'radio', name: 'win', value: v, checked: String(win.v) === v, onChange: () => { win.v = Number(v); sessionStorage.setItem('oxguard.win', v); sel = null; asked++; chart?.setSelection(null); logs.resetPage(); loadChart(); } }), h('span', null, l)));
   const seg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Chart window' }, segs);
 
   const top = dataTable({
@@ -171,10 +192,15 @@ export function overview(root) {
 
   async function loadChart() {
     try {
-      ts = await api.timeseries(win.v);
+      const w = win.v, next = await api.timeseries(w);
+      if (w !== win.v) return; // the window was switched meanwhile
+      ts = next;
       if (chart && chartBox.contains(chart)) chart.update(ts);
-      else mount(chartBox, chart = areaChart(ts, { selection: sel, onSelect: (next) => setSel(next) }));
-      await loadLogs();
+      else mount(chartBox, chart = areaChart(ts, { selection: sel, onSelect: (s) => setSel(s) }));
+      keepInWindow();
+      // a range in the past cannot gain entries, so only a live one is asked for again
+      if (!sel || sel.to > ts.points[ts.points.length - 1].t - ts.step_s || !entries.length) await loadLogs();
+      else fillSelects();
     } catch (e) { mount(chartBox, errorCard(e, loadChart)); }
   }
   async function loadAll() {

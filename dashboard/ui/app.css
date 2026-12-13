@@ -159,7 +159,7 @@ noscript p { padding: var(--space-6); }
 .chips-row > .chips { flex: 1; }
 
 /* range selection */
-.chart { touch-action: pan-y; cursor: crosshair; user-select: none; }
+.chart { touch-action: pan-y pinch-zoom; cursor: crosshair; user-select: none; }
 .chart .sel { fill: var(--text-2); fill-opacity: 0.12; stroke: var(--text-2); stroke-width: 1; }
 .selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-3); font-size: var(--text-sm); }
 .selbar label { display: inline-flex; align-items: center; gap: var(--space-2); }

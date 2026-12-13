@@ -151,6 +151,14 @@ test('lists the log lines behind the chart, only with the token', async ({ page,
   await card.getByRole('searchbox', { name: 'Search log entries' }).fill(`${QUIET_IP} invalid user admin`);
   await expect(card.locator('.logline')).toHaveCount(1);
   await expect(card.locator('.logline')).toContainText(`Failed password for invalid user admin from ${QUIET_IP} port 5001`);
+
+  // "More" opens that line only: the server has to tell the entries apart
+  await card.getByRole('searchbox', { name: 'Search log entries' }).fill('');
+  await card.getByRole('button', { name: /of this log line$/ }).first().click();
+  await card.getByRole('searchbox', { name: 'Search log entries' }).fill('invalid user');
+  await expect(card.locator('.logrow')).toHaveCount(4);
+  await expect(card.locator('.logrow.open')).toHaveCount(1);
+  expect(new Set(body.entries.map((e) => e.id)).size).toBe(body.entries.length);
 });
 
 test('shows the country next to a banned IP', async ({ page }) => {
