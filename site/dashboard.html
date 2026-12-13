@@ -63,15 +63,16 @@
 <h2 id="views">Views</h2>
 <p class="prose">The dashboard is served by the oxguard binary at <code>http://127.0.0.1:8710</code>. It is plain HTML, CSS and ES modules with no build step and no external requests. Enter your API token under Settings on first use.</p>
 <ul class="grid">
-<li class="card"><h3>Overview</h3><p>Tiles for active jails, current bans, failures and uptime, a failures and bans chart, top offenders and a live event feed.</p></li>
-<li class="card"><h3>Jails</h3><p>State of every jail, with start, stop and per-jail ban lists.</p></li>
-<li class="card"><h3>Bans</h3><p>Current and past bans. Ban or unban an address with a confirmation step.</p></li>
+<li class="card"><h3>Overview</h3><p>Tiles for current bans, failures in the last hour, bans in the last day and active jails, a failures and bans chart, top offenders and a live event feed you can filter and pause.</p></li>
+<li class="card"><h3>Jails</h3><p>State of every jail as cards or a table, with start, stop and per-jail ban lists.</p></li>
+<li class="card"><h3>Bans</h3><p>Active bans with pages, sorting and search, for example <code>jail:sshd country:CN failures:&gt;5</code>. Unban with a confirmation step; ban an address from its jail.</p></li>
 <li class="card"><h3>Filter tester</h3><p>Paste log lines, pick a filter and see which lines match and what they capture.</p></li>
 <li class="card"><h3>Configuration</h3><p>Create and edit jails, validate, and reload.</p></li>
-<li class="card"><h3>Settings</h3><p>Enter the API token (kept only for the browser tab), pick a theme and a refresh interval, or switch to demo data.</p></li>
+<li class="card"><h3>Navigation and phones</h3><p><code>Ctrl/Cmd+K</code> or <code>/</code> opens a command palette for pages, jails and banned IPs. On phones a bottom tab bar replaces the side rail and table rows become cards.</p></li>
+<li class="card"><h3>Settings</h3><p>Enter the API token (kept only for the browser tab), pick a theme, the glass effect and a refresh interval, or switch to demo data.</p></li>
 </ul>
 <figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/overview-light.webp"><img src="img/overview-dark.webp" width="1440" height="900" alt="oxguard Overview view with stat tiles, a failures and bans chart, top offenders and live events" loading="lazy" decoding="async"></picture><figcaption>Overview. Screenshot with demo data.</figcaption></figure>
-<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/jails-light.webp"><img src="img/jails-dark.webp" width="1440" height="900" alt="oxguard Jails view listing each jail with its state, ban count and controls" loading="lazy" decoding="async"></picture><figcaption>Jails. Screenshot with demo data.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/jails-light.webp"><img src="img/jails-dark.webp" width="1440" height="900" alt="oxguard Jails view listing each jail with its state, ban and failure counts and ban policy" loading="lazy" decoding="async"></picture><figcaption>Jails. Screenshot with demo data.</figcaption></figure>
 <figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/filters-light.webp"><img src="img/filters-dark.webp" width="1440" height="900" alt="oxguard Filter tester view showing sample log lines matched against a filter" loading="lazy" decoding="async"></picture><figcaption>Filter tester. Screenshot with demo data.</figcaption></figure>
 <p class="muted">The screenshots show demo data with documentation IP ranges.</p>
 
