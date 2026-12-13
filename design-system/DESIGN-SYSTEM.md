@@ -47,7 +47,7 @@ Themes: dark is the default. `[data-theme="light"]` forces light, `[data-theme="
 | `--border` | ink-600 | `#d3dbe8` | hairlines (decorative) |
 | `--border-strong` | steel-500 | steel-500 | control boundaries |
 | `--text` | paper-100 | ink-900 | body |
-| `--text-2` | steel-400 | `#46586f` | secondary text |
+| `--text-2` | `#a6b7d0` | `#46586f` | secondary text |
 | `--accent` | ember-500 | ember-500 | fills and graphics only |
 | `--accent-text` | ember-300 | ember-700 | ember as text |
 | `--ok` / `--ok-text` | mint-500 | `#1f9d68` / mint-700 | healthy, running, unban |
@@ -63,7 +63,7 @@ Themes: dark is the default. `[data-theme="light"]` forces light, `[data-theme="
 
 ### 2.4 Radius
 
-`--radius-xs` 4 (tags, kbd), `-sm` 6 (controls), `-md` 10 (alerts, code), `-lg` 14 (cards, dialogs), `-pill` 999 (badges, toggles).
+`--radius-xs` 4 (tags, kbd), `-sm` 6 (controls), `-md` 10 (alerts, code), `-lg` 14, `-xl` 20 (cards), `-2xl` 26 (dialogs, rail), `-pill` 999 (badges, toggles, chips). Buttons and inputs use 12.
 
 ### 2.5 Elevation
 
@@ -83,6 +83,19 @@ Flat by default. `--shadow-1` cards, `--shadow-2` toasts and popovers, `--shadow
 
 Inter for UI, 700 for headings, tracking -0.02em on headings. JetBrains Mono for IPs, jail and filter names, paths, regexes, durations in config. Line height 1.5 body, 1.2 headings.
 
+### 2.6a Glass
+
+Glass marks the control layer: rail, top bar, tab bar, toolbars, dialogs, sheets and toasts. Content (cards, tables) sits on `--surface-solid`, which is near opaque, so text contrast does not depend on what is behind it. `--ambient-1..3` paint a static gradient on `<body>` for the glass to pick up.
+
+| Token | Use |
+|---|---|
+| `--glass`, `--glass-strong` | navigation and toolbars; dialogs, sheets and toasts |
+| `--glass-blur` | `backdrop-filter` value |
+| `--glass-rise`, `--glass-hi`, `--glass-shadow` | hover on glass, specular edge, depth |
+| `--surface-solid` | cards and tables |
+
+Glass turns solid under `prefers-reduced-transparency`, `prefers-contrast: more`, the "Glass effect: Reduced" setting (`html[data-glass="reduced"]`) and in browsers without `backdrop-filter`.
+
 ### 2.7 Motion
 
 `--dur-fast` 120ms (hover, press), `--dur-base` 200ms (toggles, toasts, dialogs), `--dur-slow` 320ms (drawers). Easing `--ease-out`. Under `prefers-reduced-motion: reduce` all durations collapse to 0, animations run once at ~0ms, skeleton shimmer and the live-dot pulse stop.
@@ -99,9 +112,10 @@ Inter for UI, 700 for headings, tracking -0.02em on headings. JetBrains Mono for
 | Badge / pill | `.badge-ok/warn/danger/info/neutral`, `.tag` | Status and names | Colour plus a word, never colour alone | Long sentences |
 | Card | `.card` `.card-head` `.card-body` `.card-flush` | Group one idea | `<section>` with a heading | Nest cards |
 | Stat tile | `.stat` `.stat-emphasis` | One number | Label, value, one-line note | Put charts inside |
-| Table | `.table` `.table-wrap` `.num` `.ip` `.actions` | Lists | `<caption>` (can be `.sr-only`), `<th scope>`, sticky header via `--table-max-h`, right-align numbers; sortable columns per 3.1 | Click-only rows without a real link or button |
+| Table | `.datatable` `.table` `.table-cards` `.pager` `.table-wrap` `.num` `.ip` `.actions` | Lists | `<caption>` (can be `.sr-only`), `<th scope>`, sticky header via `--table-max-h`, right-align numbers; sortable columns per 3.1 | Click-only rows without a real link or button |
 | Tabs | `.tabs` `.tab` `.tabpanel` | Sibling panels | `role=tablist/tab/tabpanel`, arrow keys | Use for navigation between pages |
-| Nav / sidebar | `.shell` `.sidebar` `.nav` `.topbar` `.scrim` | App frame | `aria-current="page"`; collapses at 860px into an off-canvas menu | Hide nav items by colour only |
+| Navigation | `.shell` `.rail` `.nav` `.topbar` `.tabbar` `.palette` | App frame, see 3.3 | `aria-current="page"`; rail on desktop, tab bar up to 860px | Hide nav items by colour only |
+| Chips | `.chips` `.chip-group` `.chip` | One-click filters | `<button aria-pressed>`; show the count | Use for navigation |
 | Alert | `.alert-info/warn/danger/ok` | Inline, persistent messages | `role="alert"` only for errors | Use for transient feedback |
 | Toast | `.toast-region` `.toast-ok/error/warn` | Transient confirmation | Region has `aria-live="polite"`; errors use `role="alert"`; stay 5s, dismissible | Put required actions in a toast |
 | Dialog | `.dialog` (+ `-wide`, `.drawer`) on native `<dialog>` | Confirmations, previews | `showModal()` for focus trap and Esc; focus the safe button; name via `aria-labelledby` | Confirm without saying what changes |
@@ -111,13 +125,23 @@ Inter for UI, 700 for headings, tracking -0.02em on headings. JetBrains Mono for
 | Charts | `.chart` `.line-1/2` `.area-1/2` `.peak` `.legend` `.swatch` `.sparkline` `.meter` | Inline SVG | `role="img"` + summary label; keyboard-readable | Colour as the only series separator |
 | Tooltip | `[data-tip]` | Short hint on hover and focus | Never hide essential info in it | Put interactive content in it |
 
-### 3.1 Sortable tables
+### 3.1 Tables
 
 - A sortable header is `<th scope="col" aria-sort="none|ascending|descending"><button class="sort" type="button">Label</button></th>`. The arrow comes from CSS (`button.sort::after`), so the `aria-sort` value is the only state. Exactly one column carries `ascending` or `descending`, the others `none`.
-- The `<button>` makes the header work with mouse, Enter and Space. Re-rendering the table must restore focus to the same sort button (`keepSortFocus` in `dashboard/ui/ui.js`); polling must not drop it.
+- The `<button>` makes the header work with mouse, Enter and Space. Re-rendering must restore focus to the same control (`keepFocus` in `dashboard/ui/ui.js`, keyed by `data-fk`); polling must not drop it.
 - First click on a column sorts ascending, except numeric columns and newest-first time columns, which start descending (largest or newest on top). A second click flips. Columns with no meaningful order (actions, combined values) get a plain `<th>` with `.sr-only` text.
 - Comparison is typed: `text` uses a natural, case-insensitive collator ("sshd2" before "sshd10"); `num` and `time` compare numbers; `ip` compares numerically (IPv4 before IPv6, CIDR suffix ignored), so 192.0.2.9 sorts before 192.0.2.100. Empty values sort last in both directions. A permanent ban counts as the furthest expiry. Ties keep server order (stable).
 - Right-aligned `.num` headers keep the button inside the `th` so the arrow sits next to the label.
+- Long lists use `dataTable()` from `dashboard/ui/table.js`: sorting, pagination (10/25/50/100 rows, remembered per table) and clamping to the last page when rows disappear.
+- The ban search accepts free text and `jail:` `country:` `ip:` (prefix or CIDR) `failures:` (`>`, `>=`, `<`, `<=`, `=`) `is:permanent` `is:expiring`. Two `jail:` or two `country:` terms mean either one; all other terms must match. An unknown key is free text. Query, sort and page are kept in the URL.
+- Below 640px rows reflow into labelled cards (`.table-cards`, label from `data-label`); explicit roles keep table semantics. On the Bans page the chips and sort order move into a "Filter and sort" sheet.
+
+### 3.3 Navigation
+
+- Desktop: floating rail, collapsible to icons (link names stay), with ban count and daemon status. Top bar with breadcrumbs, search and theme switch.
+- Command palette (`Ctrl/Cmd+K` or `/`): combobox with a listbox of jails, pages, banned IPs and actions.
+- Up to 860px: bottom tab bar (Overview, Jails, Bans, More). "More" opens a sheet with the other pages.
+- After a route change focus moves to the page heading. The heading shows no focus ring because it is not a control.
 
 ### 3.2 Create and delete dialogs
 
@@ -141,9 +165,9 @@ Dark theme
 | `--text` #f4f6fa | `--bg` #0e1726 | 16.60 | pass |
 | `--text` | `--surface` #162238 | 14.70 | pass |
 | `--text` | `--surface-2` #1c2b45 | 13.11 | pass |
-| `--text-2` #8fa3bf | `--bg` | 6.98 | pass |
-| `--text-2` | `--surface` | 6.18 | pass |
-| `--text-2` | `--surface-2` | 5.51 | pass |
+| `--text-2` #a6b7d0 | `--bg` | 8.81 | pass |
+| `--text-2` | `--surface` | 7.81 | pass |
+| `--text-2` | `--surface-2` | 6.96 | pass |
 | `--ok-text` #3ddc97 | `--surface` / `--bg` | 9.00 / 10.16 | pass |
 | `--warn-text` #ffb547 | `--surface` / `--bg` | 9.05 / 10.22 | pass |
 | `--danger-text` #ff8a73 | `--surface` / `--bg` | 6.92 / 7.81 | pass |
@@ -172,6 +196,8 @@ Light theme
 | Primary button: `--bg` on `--text` | | 16.60 | pass |
 | Series blue #2a5da8, amber #a35f00 on `--surface` | | 6.50 / 5.01 | pass (3:1 graphics) |
 
+Text on glass cannot be computed from two tokens. It was measured on rendered screenshots (both themes, 1440 and 390 wide): navigation, toolbar, heading, stat and table header text all reach 4.5:1 (3:1 for large text).
+
 Known limit: `--ox-ember-500` on white is 3.10, so it is never used as light-theme text, only as a graphic (3:1). Badge text sits on a tinted `*-soft` background; those tints are at most 14% alpha so the ratios against `--surface` above hold within rounding.
 
 ### 4.2 Rules
@@ -180,11 +206,11 @@ Known limit: `--ox-ember-500` on white is 3.10, so it is never used as light-the
 - **Keyboard:** all actions are native `<button>`/`<a>`/form controls. Dialogs use `<dialog>.showModal()` (focus trap, Esc, focus return). Charts take focus and respond to Left/Right. Skip link goes to `<main>`.
 - **Reduced motion:** see 2.7. No information is conveyed by motion alone.
 - **Colour independence:** status is colour plus text (badge word, caption). Chart series differ by hue and lightness, and the legend names them.
-- **Targets:** at least 28px tall (`.btn-sm`), 36px default, 40px nav items.
+- **Targets:** at least 28px tall (`.btn-sm`), 36px default, 40px nav items; 44px on coarse pointers.
 - **Live regions:** toasts `aria-live="polite"` (errors `role="alert"`), filter-tester results `aria-live="polite"`, ban count under the search field `aria-live="polite"`. The live event feed is not announced (it would flood a screen reader); it carries `aria-live="off"`.
 - **Tables:** `<caption>`, `<th scope>`. Sticky headers do not change the DOM order. Sortable headers expose `aria-sort` on the `th` and are real buttons (3.1).
 - **Forms:** every control has a visible `<label>`; hints are linked with `aria-describedby`; invalid fields set `aria-invalid="true"` and show text, not only a red border.
-- **Responsive:** layouts hold down to 360px. The sidebar becomes an off-canvas menu under 860px (the `.shell` grid is `auto 1fr` there, so the topbar never stretches on short pages); tables scroll inside `.table-wrap`; dialogs scroll their body.
+- **Responsive:** layouts hold down to 360px. The rail becomes a bottom tab bar up to 860px; tables reflow into cards up to 640px; dialogs become bottom sheets there and scroll their body; safe-area insets are respected.
 
 ## 5. Data visualisation
 

@@ -49,7 +49,10 @@ Set `OXGUARD_TOKEN` (16+ characters) to supply your own. Without the token the A
 ## Dashboard and API
 
 Views: Overview (tiles, failures and bans chart, top offenders, live events), Jails, Bans, Filter tester,
-Configuration (edit jails, validate, reload) and Settings. The UI is plain HTML, CSS and ES modules built on the
+Configuration (edit jails, validate, reload) and Settings. `Ctrl/Cmd+K` or `/` opens a command palette.
+Tables are paginated, and the ban list accepts queries such as `jail:sshd country:CN failures:>5`
+(also `ip:203.0.113.0/24` and `is:permanent`); the query is kept in the URL. The layout works on phones,
+with a bottom tab bar, and in dark and light themes. The UI is plain HTML, CSS and ES modules built on the
 [design system](design-system/DESIGN-SYSTEM.md); it needs no build step and no network.
 
 All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:

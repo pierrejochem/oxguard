@@ -161,6 +161,18 @@ pub fn router(app: App) -> Router {
             get(|| async { asset!("../../../dashboard/ui/api.js", "text/javascript") }),
         )
         .route(
+            "/assets/table.js",
+            get(|| async { asset!("../../../dashboard/ui/table.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/nav.js",
+            get(|| async { asset!("../../../dashboard/ui/nav.js", "text/javascript") }),
+        )
+        .route(
+            "/assets/palette.js",
+            get(|| async { asset!("../../../dashboard/ui/palette.js", "text/javascript") }),
+        )
+        .route(
             "/assets/ui.js",
             get(|| async { asset!("../../../dashboard/ui/ui.js", "text/javascript") }),
         )

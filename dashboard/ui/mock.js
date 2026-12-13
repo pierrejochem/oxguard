@@ -8,7 +8,7 @@ function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>>
 const R = rng(42);
 const pick = (a) => a[Math.floor(R() * a.length)];
 const ipPool = [];
-for (const base of ['203.0.113.', '198.51.100.', '192.0.2.']) for (let i = 2; i < 250; i += 7) ipPool.push(base + i);
+for (const base of ['203.0.113.', '198.51.100.', '192.0.2.']) for (let i = 2; i < 250; i += 2) ipPool.push(base + i);
 const users = ['root', 'admin', 'ubuntu', 'test', 'oracle', 'postgres', 'git', 'deploy', 'pi'];
 
 const FILTERS = {
@@ -85,11 +85,18 @@ function matchLines(jail, ip, n) {
 }
 const seeds = [['sshd', 8], ['sshd', 8], ['sshd', 8], ['sshd', 6], ['sshd', 5], ['sshd', 5], ['sshd', 5], ['nginx-http-auth', 4], ['nginx-http-auth', 3], ['nginx-botsearch', 3], ['nginx-botsearch', 3], ['nginx-botsearch', 2], ['postfix-sasl', 5], ['postfix-sasl', 4], ['recidive', 3]];
 seeds.forEach(([j, f], i) => addBan(j, ipPool[(i * 5 + 3) % ipPool.length], Math.floor(R() * 3000) + i * 70, f, j === 'recidive' ? -1 : undefined));
+// enough older bans to try paging and filtering; long ban times so none expire while the demo runs
+const BULK = ['sshd', 'sshd', 'sshd', 'nginx-botsearch', 'nginx-botsearch', 'postfix-sasl', 'nginx-http-auth', 'recidive'];
+for (let i = 0; bans.length < 214; i++) {
+  const j = BULK[i % BULK.length], age = 3600 + i * 97;
+  addBan(j, ipPool[(i * 7 + 11) % ipPool.length], age, 2 + (i % 7), j === 'recidive' ? -1 : age + 1800 + (i % 24) * 3600);
+}
 function recount() {
   for (const j of Object.values(jails)) j.currently_banned = bans.filter((b) => b.jail === j.name).length;
   jails.sshd.currently_failed = 2; jails['nginx-http-auth'].currently_failed = 1; jails['nginx-botsearch'].currently_failed = 3; jails['postfix-sasl'].currently_failed = 0;
 }
 recount();
+for (const j of Object.values(jails)) j.total_banned += j.currently_banned; // totals include the active bans
 let failuresTotal = Object.values(jails).reduce((a, j) => a + j.total_failed, 0);
 let bansTotal = Object.values(jails).reduce((a, j) => a + j.total_banned, 0);
 
