@@ -81,7 +81,7 @@ curl -X POST -H &quot;Authorization: Bearer $(sudo cat /var/lib/oxguard/token)&q
 
 <h2 id="dashboard-editing">Edit in the dashboard</h2>
 <p class="prose">The <a href="dashboard.html">Configuration view</a> edits jails and global settings without a text editor. oxguard validates every change before it writes it. Jail changes go to <code>jail.d/&lt;name&gt;.local</code> and global settings go to <code>fail2ban.d/oxguard.local</code>, so your own files stay untouched.</p>
-<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/config-sshd-light.webp"><img src="img/config-sshd-dark.webp" width="1440" height="1652" alt="oxguard Configuration view showing the sshd jail with its options, a validate button and a reload button" loading="lazy" decoding="async"></picture><figcaption>The Configuration view with the sshd jail open. Screenshot with demo data.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: light)" srcset="img/config-sshd-light.webp"><img src="img/config-sshd-dark.webp" width="1440" height="1652" alt="oxguard Configuration view showing the sshd jail with its options, a review changes button and a reload button" loading="lazy" decoding="async"></picture><figcaption>The Configuration view with the sshd jail open. Screenshot with demo data.</figcaption></figure>
 
 <h2 id="ignoreip">Never ban trusted addresses: ignoreip</h2>
 <p class="prose"><code>ignoreip</code> lists addresses and CIDR networks that are never banned. Separate entries with spaces, commas or new lines.</p>
