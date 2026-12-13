@@ -1,6 +1,6 @@
 # oxguard
 
-> oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-in management dashboard. It reads existing fail2ban jail.conf, filter.d and action.d files, watches logs, bans offenders with the same firewall actions, and serves a dashboard, a JSON API and Prometheus /metrics from one binary. License: GPL-2.0-or-later. Version 0.4.1. Linux, amd64/x86_64 and arm64/aarch64.
+> oxguard is fail2ban rewritten in Rust (`#![forbid(unsafe_code)]`), with a built-in management dashboard. It reads existing fail2ban jail.conf, filter.d and action.d files, watches logs, bans offenders with the same firewall actions, and serves a dashboard, a JSON API and Prometheus /metrics from one binary. License: GPL-2.0-or-later. Version 0.4.2. Linux, amd64/x86_64 and arm64/aarch64.
 
 Key facts:
 - 100% agreement with fail2ban's own failJSON sample logs (1367 annotated lines).
