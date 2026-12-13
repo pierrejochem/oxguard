@@ -1,6 +1,7 @@
 //! HTTP API, Prometheus endpoint and the embedded dashboard.
 
 use crate::engine::{build_jail, now, Engine};
+use crate::geoip::Geo;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -10,7 +11,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use oxguard_core::filter::{Filter, FilterDef, Outcome, UseDns};
 use oxguard_core::ini::{ConfigDir, Ini, Options};
-use oxguard_core::jail::JailConfig;
+use oxguard_core::jail::{GeoProvider, JailConfig};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -212,7 +213,18 @@ async fn jails(State(a): State<App>) -> Json<Value> {
 
 async fn jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
     let j = a.engine.jail(&n)?;
-    Ok(Json(a.engine.jail_json(&j, true)))
+    let mut v = a.engine.jail_json(&j, true);
+    add_country(a.engine.geo(), &mut v["banned"]);
+    Ok(Json(v))
+}
+
+/// Add `country` (two-letter code or null) to every row that has an `ip`.
+fn add_country(geo: &Geo, rows: &mut Value) {
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if let Some(ip) = row["ip"].as_str().and_then(|s| s.parse().ok()) {
+            row["country"] = json!(geo.country(ip));
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -267,7 +279,9 @@ async fn bans(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
         q.jail.as_deref().unwrap_or(""),
         q.limit.unwrap_or(500).min(5000),
     );
-    Json(serde_json::to_value(v).unwrap_or_default())
+    let mut v = serde_json::to_value(v).unwrap_or_default();
+    add_country(a.engine.geo(), &mut v);
+    Json(v)
 }
 
 #[derive(Deserialize)]
@@ -287,7 +301,9 @@ async fn top(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
             q.limit.unwrap_or(10).min(100),
         )
         .await?;
-    Ok(Json(serde_json::to_value(r).unwrap_or_default()))
+    let mut v = serde_json::to_value(r).unwrap_or_default();
+    add_country(a.engine.geo(), &mut v);
+    Ok(Json(v))
 }
 
 async fn timeseries(State(a): State<App>, Query(q): Query<WinQ>) -> ApiResult {
@@ -316,7 +332,11 @@ async fn config(State(a): State<App>) -> Json<Value> {
         jails.insert(j.cfg.name.clone(), j.cfg.options.clone());
     }
     Json(json!({
-        "global": { "loglevel": g.loglevel, "dbpurgeage": format!("{}", g.dbpurgeage) },
+        "global": {
+            "loglevel": g.loglevel,
+            "dbpurgeage": format!("{}", g.dbpurgeage),
+            "geoip": g.geoip.as_str(),
+        },
         "jails": jails,
         "filters": cfg.list_names("filter.d"),
         "actions": cfg.list_names("action.d"),
@@ -524,18 +544,26 @@ async fn delete_jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
     }
 }
 
-async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResult {
-    for (k, v) in &b.options {
-        if !matches!(k.as_str(), "loglevel" | "dbpurgeage") {
-            return Err(ApiError(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("unsupported global option `{k}`"),
-            ));
-        }
-        if k == "dbpurgeage" {
-            oxguard_core::jail::parse_time_span(v)?;
+/// Check that the API may write every one of these global options.
+fn check_global(options: &BTreeMap<String, String>) -> Result<(), ApiError> {
+    let invalid = |detail: String| ApiError(StatusCode::UNPROCESSABLE_ENTITY, detail);
+    for (k, v) in options {
+        match k.as_str() {
+            "loglevel" => {}
+            "dbpurgeage" => {
+                oxguard_core::jail::parse_time_span(v)?;
+            }
+            // exact setting names only: the value is written to a config file
+            "geoip" if GeoProvider::parse(v).is_some_and(|p| p.as_str() == v) => {}
+            "geoip" => return Err(invalid("geoip must be off, maxmind or ip-api".into())),
+            _ => return Err(invalid(format!("unsupported global option `{k}`"))),
         }
     }
+    Ok(())
+}
+
+async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResult {
+    check_global(&b.options)?;
     let path = write_local(
         a.engine.config_dir(),
         "fail2ban.d",
@@ -543,6 +571,28 @@ async fn put_global(State(a): State<App>, Json(b): Json<OptionsBody>) -> ApiResu
         "Definition",
         &b.options,
     )?;
+    let geoip = b.options.get("geoip");
+    let engine = a.engine.clone();
+    let reloaded = tokio::task::spawn_blocking(move || engine.reload_global())
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Err(e) = reloaded {
+        // fail safe: a request to stop lookups takes effect even without a reload
+        if geoip.is_some_and(|v| v == GeoProvider::Off.as_str()) {
+            a.engine.geo().configure(GeoProvider::Off, "");
+        }
+        return Err(e.into());
+    }
+    let effective = a.engine.global().geoip.as_str();
+    if geoip.is_some_and(|v| v != effective) {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "saved to {path}, but geoip is still `{effective}`: \
+                 another config file in fail2ban.d overrides it"
+            ),
+        ));
+    }
     Ok(Json(json!({ "ok": true, "path": path })))
 }
 
@@ -713,5 +763,146 @@ mod tests {
         assert!(valid_key("bantime.increment"));
         assert!(!valid_key("a b"));
         assert!(!valid_key("a\nb"));
+    }
+
+    const DB: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/GeoIP2-Country-Test.mmdb"
+    );
+
+    #[test]
+    fn rows_gain_country() {
+        let geo = Geo::new(GeoProvider::MaxMind, DB);
+        let mut v = json!([{"ip": "81.2.69.142"}, {"ip": "10.0.0.1"}]);
+        add_country(&geo, &mut v);
+        assert_eq!(v[0]["country"], "GB");
+        assert!(v[1]["country"].is_null());
+    }
+
+    #[test]
+    fn global_options_are_checked() {
+        let one =
+            |k: &str, v: &str| check_global(&BTreeMap::from([(k.to_string(), v.to_string())]));
+        for v in ["off", "maxmind", "ip-api"] {
+            assert!(one("geoip", v).is_ok());
+        }
+        assert!(one("geoip", "ipapi").is_err());
+        assert!(one("geoip", "off\ndbfile = /tmp/x").is_err());
+        assert!(one("geoip_db", "/etc/shadow").is_err());
+    }
+
+    /// An app over a fresh config directory, with one banned GB address in jail `t`.
+    async fn geo_app(tag: &str) -> (std::path::PathBuf, App) {
+        let dir = std::env::temp_dir().join(format!("oxguard-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fail2ban.d")).unwrap();
+        let write = |file: &str, text: String| std::fs::write(dir.join(file), text).unwrap();
+        write("fail2ban.conf", format!("[Definition]\ngeoip_db = {DB}\n"));
+        write("jail.conf", "[t]\nenabled = false\n".into());
+        let engine = Engine::new(
+            dir.to_str().unwrap(),
+            Some(dir.join("db.sqlite3").to_str().unwrap()),
+            Arc::new(crate::engine::DryRunner),
+        )
+        .await
+        .unwrap();
+        engine
+            .ban_ip("t", "81.2.69.142".parse().unwrap())
+            .await
+            .unwrap();
+        let a = App {
+            engine,
+            token: Arc::new(String::new()),
+        };
+        (dir, a)
+    }
+
+    /// The `country` of the first row of /bans, /top and /jails/t.
+    async fn countries(a: &App) -> [Value; 3] {
+        let q = BansQ {
+            q: None,
+            jail: None,
+            limit: None,
+        };
+        let Json(bans) = bans(State(a.clone()), Query(q)).await;
+        let w = WinQ {
+            window: None,
+            limit: None,
+        };
+        let Ok(Json(top)) = top(State(a.clone()), Query(w)).await else {
+            panic!("top failed");
+        };
+        let Ok(Json(jail)) = jail(State(a.clone()), Path("t".into())).await else {
+            panic!("jail failed");
+        };
+        [&bans[0], &top[0], &jail["banned"][0]].map(|row| row["country"].clone())
+    }
+
+    async fn put(a: &App, key: &str, value: &str) -> ApiResult {
+        let options = BTreeMap::from([(key.to_string(), value.to_string())]);
+        put_global(State(a.clone()), Json(OptionsBody { options })).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn api_shows_country_until_geoip_is_off() {
+        let (dir, a) = geo_app("webgeo").await;
+
+        assert_eq!(countries(&a).await, ["GB", "GB", "GB"]);
+        let Json(c) = config(State(a.clone())).await;
+        assert_eq!(c["global"]["geoip"], "maxmind");
+
+        assert!(put(&a, "geoip", "off").await.is_ok());
+        assert_eq!(countries(&a).await, [Value::Null, Value::Null, Value::Null]);
+        let Json(c) = config(State(a.clone())).await;
+        assert_eq!(c["global"]["geoip"], "off");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn put_global_reports_an_overridden_geoip() {
+        let (dir, a) = geo_app("webgeo-override").await;
+        std::fs::write(
+            dir.join("fail2ban.d/zz.local"),
+            "[Definition]\ngeoip = maxmind\n",
+        )
+        .unwrap();
+
+        let Err(e) = put(&a, "geoip", "off").await else {
+            panic!("an overridden geoip must not report ok");
+        };
+        assert_eq!(e.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(e.1.contains("fail2ban.d overrides"), "{}", e.1);
+        // the override does not concern requests that leave `geoip` alone
+        assert!(put(&a, "loglevel", "DEBUG").await.is_ok());
+        assert!(put(&a, "geoip", "maxmind").await.is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn geoip_off_applies_even_if_the_reload_fails() {
+        let (dir, a) = geo_app("webgeo-broken").await;
+        // an option outside a section makes the whole configuration unloadable
+        std::fs::write(dir.join("fail2ban.d/zz.local"), "broken\n").unwrap();
+
+        assert!(put(&a, "geoip", "maxmind").await.is_err());
+        assert_eq!(countries(&a).await, ["GB", "GB", "GB"]);
+        assert!(put(&a, "geoip", "off").await.is_err());
+        assert_eq!(countries(&a).await, [Value::Null, Value::Null, Value::Null]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn newlines_in_a_global_value_cannot_add_options() {
+        let (dir, a) = geo_app("webgeo-inject").await;
+        std::fs::write(dir.join("fail2ban.conf"), "[Definition]\n").unwrap();
+        let defaults = oxguard_core::jail::load_global(a.engine.config_dir()).unwrap();
+
+        for value in ["INFO\ngeoip_db = /etc/shadow", "INFO\n\ngeoip = ip-api"] {
+            assert!(put(&a, "loglevel", value).await.is_ok());
+            let g = oxguard_core::jail::load_global(a.engine.config_dir()).unwrap();
+            assert_eq!(g.geoip_db, defaults.geoip_db, "{value:?}");
+            assert_eq!(g.geoip, defaults.geoip, "{value:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

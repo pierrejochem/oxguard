@@ -62,11 +62,14 @@ const jails = {
   dovecot: mkJail('dovecot', { enabled: false, running: false, logpaths: ['/var/log/mail.log'], maxretry: 5, extra: { port: 'pop3,imap' } }),
 };
 let bans = [];
+// Made-up countries for the pool addresses; null (and any other address) means unknown.
+const countries = ['CN', 'US', 'RU', 'NL', 'BR', 'DE', null];
+const countryOf = (ip) => countries[ipPool.indexOf(ip) % countries.length] ?? null;
 function addBan(jail, ip, ageSec, failures, dur) {
   const j = jails[jail];
   const banned_at = now() - ageSec;
   const d = dur ?? j.bantime;
-  bans.push({ ip, jail, banned_at, expires_at: d < 0 ? null : banned_at + d, failures, matches: matchLines(jail, ip, failures) });
+  bans.push({ ip, country: countryOf(ip), jail, banned_at, expires_at: d < 0 ? null : banned_at + d, failures, matches: matchLines(jail, ip, failures) });
 }
 function matchLines(jail, ip, n) {
   const out = [];
@@ -90,7 +93,7 @@ recount();
 let failuresTotal = Object.values(jails).reduce((a, j) => a + j.total_failed, 0);
 let bansTotal = Object.values(jails).reduce((a, j) => a + j.total_banned, 0);
 
-const globalCfg = { loglevel: 'INFO', dbpurgeage: '1d' };
+const globalCfg = { loglevel: 'INFO', dbpurgeage: '1d', geoip: 'maxmind' };
 
 function jailOptions(j) {
   return Object.assign({
@@ -272,7 +275,7 @@ export async function handle(method, path, body) {
   }
   if (method === 'GET' && p === '/top') {
     const lim = +q.get('limit') || 10;
-    return ok(ipPool.slice(0, 14).map((ip, i) => ({ ip, failures: Math.round(60 / (i + 1.4)) + (i % 3), bans: Math.max(0, 3 - Math.floor(i / 3)), last_seen: now() - 40 * (i + 1) - (i * 137) % 600 })).sort((a, b) => b.failures - a.failures).slice(0, lim));
+    return ok(ipPool.slice(0, 14).map((ip, i) => ({ ip, country: countryOf(ip), failures: Math.round(60 / (i + 1.4)) + (i % 3), bans: Math.max(0, 3 - Math.floor(i / 3)), last_seen: now() - 40 * (i + 1) - (i * 137) % 600 })).sort((a, b) => b.failures - a.failures).slice(0, lim));
   }
   if (method === 'GET' && p === '/timeseries') return ok(series(+q.get('window') || 3600));
   if (method === 'GET' && p === '/config') {

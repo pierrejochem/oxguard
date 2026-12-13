@@ -184,6 +184,36 @@ impl JailConfig {
     }
 }
 
+/// Source of the country shown for an IP (`geoip`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeoProvider {
+    /// No lookups.
+    Off,
+    /// Local `.mmdb` file.
+    MaxMind,
+    /// The ip-api.com web service.
+    IpApi,
+}
+
+impl GeoProvider {
+    /// Parse a setting value, ignoring case and surrounding whitespace.
+    pub fn parse(s: &str) -> Option<GeoProvider> {
+        let s = s.trim();
+        [Self::Off, Self::MaxMind, Self::IpApi]
+            .into_iter()
+            .find(|p| p.as_str().eq_ignore_ascii_case(s))
+    }
+
+    /// The setting value naming this provider.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::MaxMind => "maxmind",
+            Self::IpApi => "ip-api",
+        }
+    }
+}
+
 /// Global `[DEFAULT]`-level daemon settings from `fail2ban.conf`.
 #[derive(Debug, Clone)]
 pub struct GlobalConfig {
@@ -195,6 +225,10 @@ pub struct GlobalConfig {
     pub dbpurgeage: i64,
     /// Database path.
     pub dbfile: String,
+    /// GeoIP provider.
+    pub geoip: GeoProvider,
+    /// Country database read by the `maxmind` provider.
+    pub geoip_db: String,
 }
 
 /// Load every jail defined under `cfg`.
@@ -234,6 +268,17 @@ pub fn load_global(cfg: &ConfigDir) -> Result<GlobalConfig> {
             .get("dbfile")
             .cloned()
             .unwrap_or_else(|| "/var/lib/oxguard/oxguard.sqlite3".into()),
+        // An unknown value must never enable a network provider.
+        geoip: o.get("geoip").map_or(GeoProvider::MaxMind, |v| {
+            GeoProvider::parse(v).unwrap_or_else(|| {
+                eprintln!("warning: unknown geoip value {v:?}, GeoIP is off");
+                GeoProvider::Off
+            })
+        }),
+        geoip_db: o
+            .get("geoip_db")
+            .cloned()
+            .unwrap_or_else(|| "/usr/share/GeoIP/GeoLite2-Country.mmdb".into()),
     })
 }
 
@@ -264,5 +309,23 @@ mod tests {
         assert_eq!(ssh.bantime, 600);
         assert!(!ssh.logpaths.is_empty());
         assert!(!ssh.actions.is_empty());
+    }
+
+    #[test]
+    fn geoip_settings() {
+        let dir = std::env::temp_dir().join(format!("oxguard-geocfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |body: &str| {
+            std::fs::write(dir.join("fail2ban.conf"), format!("[Definition]\n{body}")).unwrap();
+            load_global(&ConfigDir::new(dir.to_str().unwrap())).unwrap()
+        };
+        let g = load("");
+        assert_eq!(g.geoip, GeoProvider::MaxMind);
+        assert_eq!(g.geoip_db, "/usr/share/GeoIP/GeoLite2-Country.mmdb");
+        assert_eq!(load("geoip = IP-API\n").geoip, GeoProvider::IpApi);
+        assert_eq!(load("geoip = off\n").geoip, GeoProvider::Off);
+        assert_eq!(load("geoip = ipapi\n").geoip, GeoProvider::Off);
+        assert_eq!(load("geoip_db = /x.mmdb\n").geoip_db, "/x.mmdb");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

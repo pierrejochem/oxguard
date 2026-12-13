@@ -3,6 +3,7 @@
 
 mod clock;
 mod engine;
+mod geoip;
 mod journal;
 mod pickle;
 mod socket;

@@ -22,6 +22,8 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 sdjournal = "0.1.22"
 tokio-stream = { version = "0.1", features = ["sync"] }
+maxminddb = "0.33"
+ureq = { version = "3", default-features = false }
 
 [dev-dependencies]
 # writes real journal files for the follow test; test-only, not part of the binary

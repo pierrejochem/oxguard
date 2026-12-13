@@ -98,7 +98,14 @@ export function timeEl(ts, text) {
 
 // ---------- small components ----------
 export function badge(kind, text, noDot) { return h('span', { class: `badge badge-${kind}${noDot ? ' no-dot' : ''}` }, text); }
-export function ipCell(ip) { return h('span', { class: 'ip' }, ip); }
+const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+/** IP address, followed by its country code (full name on hover) when known. */
+export function ipCell(ip, country) {
+  const addr = h('span', { class: 'ip' }, ip);
+  if (!country) return addr;
+  const name = regionNames.of(country) || country;
+  return [addr, ' ', h('abbr', { class: 'tag', title: name, 'aria-label': name }, country)];
+}
 export function empty(iconName, title, text, ...actions) {
   return h('div', { class: 'empty' }, icon(iconName), h('div', { class: 'empty-title' }, title), text ? h('p', null, text) : null, actions.length ? h('div', { class: 'btn-group' }, actions) : null);
 }

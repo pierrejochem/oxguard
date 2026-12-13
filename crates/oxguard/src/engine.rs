@@ -1,5 +1,6 @@
 //! Runtime: jails, log readers, ban actions, events and metrics.
 
+use crate::geoip::Geo;
 use crate::tail;
 use oxguard_core::action::{Action, Runner};
 use oxguard_core::db::{Db, Event};
@@ -78,6 +79,9 @@ pub struct Engine(Arc<Inner>);
 struct Inner {
     cfg: ConfigDir,
     global: RwLock<GlobalConfig>,
+    geo: Geo,
+    /// Keeps a slow `reload_global` from applying settings older than a newer one.
+    global_reload: Mutex<()>,
     db: tokio::sync::Mutex<Db>,
     jails: RwLock<BTreeMap<String, Arc<JailRt>>>,
     events: broadcast::Sender<Event>,
@@ -190,10 +194,13 @@ impl Engine {
             .map(str::to_string)
             .unwrap_or_else(|| global.dbfile.clone());
         let db = Db::open(&path).await?;
+        let geo = Geo::new(global.geoip, &global.geoip_db);
         let (events, _) = broadcast::channel(512);
         let e = Engine(Arc::new(Inner {
             cfg,
             global: RwLock::new(global),
+            geo,
+            global_reload: Mutex::new(()),
             db: tokio::sync::Mutex::new(db),
             jails: RwLock::new(BTreeMap::new()),
             events,
@@ -228,6 +235,19 @@ impl Engine {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+    /// Country lookups.
+    pub fn geo(&self) -> &Geo {
+        &self.0.geo
+    }
+    /// Re-read the global settings and apply the GeoIP ones. Reads files: call it from a
+    /// blocking context.
+    pub fn reload_global(&self) -> Result<()> {
+        let _serial = lock(&self.0.global_reload);
+        let g = load_global(&self.0.cfg)?;
+        self.0.geo.configure(g.geoip, &g.geoip_db);
+        *self.0.global.write().unwrap_or_else(|e| e.into_inner()) = g;
+        Ok(())
     }
     /// Database access.
     pub async fn db(&self) -> tokio::sync::MutexGuard<'_, Db> {
@@ -674,8 +694,10 @@ impl Engine {
     /// - a jail that no longer exists is stopped; a jail that fails to build keeps its old setup.
     pub async fn reload(&self) -> Result<Vec<String>> {
         let mut errors = Vec::new();
-        match load_global(&self.0.cfg) {
-            Ok(g) => *self.0.global.write().unwrap_or_else(|e| e.into_inner()) = g,
+        let engine = self.clone();
+        match tokio::task::spawn_blocking(move || engine.reload_global()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => errors.push(e.to_string()),
             Err(e) => errors.push(e.to_string()),
         }
         let configs = match load_jails(&self.0.cfg) {

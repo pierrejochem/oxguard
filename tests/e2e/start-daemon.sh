@@ -11,7 +11,14 @@ PORT="${E2E_PORT:-8711}"
 rm -rf "$DIR"
 mkdir -p "$DIR"
 cp -r "$(dirname "$0")/../../config" "$DIR/etc"
-mkdir -p "$DIR/etc/jail.d"
+mkdir -p "$DIR/etc/jail.d" "$DIR/etc/fail2ban.d"
+# Country lookup against MaxMind's test database: no network, known addresses.
+GEOIP_DB="$(cd "$(dirname "$0")/../.." && pwd)/crates/oxguard/tests/data/GeoIP2-Country-Test.mmdb"
+cat > "$DIR/etc/fail2ban.d/e2e.local" <<CONF
+[Definition]
+geoip    = maxmind
+geoip_db = $GEOIP_DB
+CONF
 : > "$DIR/auth.log"
 cat > "$DIR/etc/jail.d/e2e.local" <<CONF
 [e2e]
