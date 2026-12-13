@@ -1,6 +1,8 @@
 // app.js: shell, hash router, auth prompt. Entry point (ES module).
 import { api, onUnauthorized, setToken, getToken, isMock } from './api.js';
-import { h, mount, icon, field, openDialog, toast } from './ui.js';
+import { h, mount, field, openDialog } from './ui.js';
+import { createShell } from './nav.js';
+import { openPalette } from './palette.js';
 import { overview, jails, jailDetail, bans } from './views.js';
 import { filterTester, configView, settingsView, applyTheme } from './views2.js';
 
@@ -17,29 +19,20 @@ const ROUTES = [
 
 const app = document.getElementById('app');
 const main = h('main', { id: 'main', class: 'main', tabindex: '-1' });
-const sidebar = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': 'Primary' });
-const scrim = h('div', { class: 'scrim', hidden: true, onClick: () => toggleNav(false) });
-const navToggle = h('button', { class: 'btn btn-icon nav-toggle', type: 'button', 'aria-label': 'Open menu', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onClick: () => toggleNav(!(sidebar.dataset.open === 'true')) }, icon('menu'));
-const status = h('div', { class: 'side-status', 'aria-live': 'off' });
-
-function toggleNav(open) {
-  sidebar.dataset.open = String(open);
-  scrim.hidden = !open;
-  navToggle.setAttribute('aria-expanded', String(open));
-  navToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-  if (open) sidebar.querySelector('a')?.focus(); else if (window.matchMedia('(max-width: 860px)').matches) navToggle.focus();
-}
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sidebar.dataset.open === 'true') toggleNav(false); });
-
-const navList = h('ul', { class: 'nav' }, ROUTES.map((r) => h('li', null, h('a', { href: '#/' + r.path, 'data-route': r.path }, icon(r.icon), r.title))));
-sidebar.append(h('a', { class: 'sidebar-brand', href: '#/overview', 'aria-label': 'oxguard, overview' }, h('img', { class: 'logo-dark', src: '/assets/logo.svg', alt: 'oxguard', width: 140, height: 32 }), h('img', { class: 'logo-light', src: '/assets/logo-light.svg', alt: 'oxguard', width: 140, height: 32 })), h('nav', { 'aria-label': 'Main' }, navList), status);
-sidebar.addEventListener('click', (e) => { if (e.target.closest('a')) toggleNav(false); });
+const palette = () => openPalette(ROUTES, [{ label: 'Switch theme', icon: 'sun', run: () => shell.toggleTheme() }]);
+const shell = createShell(ROUTES, { main, onSearch: palette });
 
 mount(app,
   h('a', { class: 'skip-link', href: '#main', onClick: (e) => { e.preventDefault(); main.focus(); } }, 'Skip to content'),
-  h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('img', { class: 'logo-dark', src: '/assets/logo.svg', alt: 'oxguard' }), h('img', { class: 'logo-light', src: '/assets/logo-light.svg', alt: 'oxguard' }), navToggle),
-    sidebar, scrim, main));
+  shell.el);
+
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
+  if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+    e.preventDefault();
+    palette();
+  }
+});
 
 // ---------- auth ----------
 let authOpen = false;
@@ -55,31 +48,29 @@ onUnauthorized(() => {
 });
 
 // ---------- router ----------
-let cleanup = null;
+let cleanup = null, routed = false;
 function route() {
-  const parts = (location.hash.replace(/^#\/?/, '') || 'overview').split('/').map(decodeURIComponent);
+  const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
+  const parts = (path || 'overview').split('/').map(decodeURIComponent);
   const r = ROUTES.find((x) => x.path === parts[0]) || ROUTES[0];
   const rest = parts.slice(1).filter(Boolean);
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
-  navList.querySelectorAll('a').forEach((a) => (a.dataset.route === r.path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-  const fn = rest.length && r.detail ? r.detail : r.view;
+  const detail = rest.length && r.detail;
+  shell.setRoute(r, detail && r.path === 'jails' ? rest[0] : '');
   document.title = (rest.length ? rest[0] + ' · ' : '') + r.title + ' · oxguard';
   mount(main);
-  cleanup = fn(main, rest) || null;
+  cleanup = (detail ? r.detail : r.view)(main, rest, new URLSearchParams(query || '')) || null;
   window.scrollTo(0, 0);
-  if (route.first) main.focus({ preventScroll: true });
-  route.first = true;
+  // after a navigation, move focus to the new page's heading; not on first load
+  if (routed) (main.querySelector('h1') || main).focus({ preventScroll: true });
+  routed = true;
 }
 window.addEventListener('hashchange', route);
 
-// ---------- sidebar status ----------
+// ---------- daemon status ----------
 async function refreshStatus() {
-  try {
-    const st = await api.status();
-    mount(status, h('div', null, h('span', { class: 'badge badge-ok' }, 'daemon running')), h('div', { class: 'muted ip', style: 'margin-top:6px' }, 'v' + st.version), isMock() ? h('div', { style: 'margin-top:8px' }, h('span', { class: 'badge badge-info no-dot' }, 'demo data')) : null);
-  } catch (e) {
-    mount(status, h('span', { class: 'badge badge-danger' }, e.status === 401 ? 'token needed' : 'daemon unreachable'));
-  }
+  try { shell.setStatus(await api.status()); }
+  catch (e) { shell.setStatus(null, e.status === 401 ? 'token needed' : 'daemon unreachable'); }
 }
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
 route();

@@ -1,6 +1,7 @@
 // views2.js: Filter tester, Configuration, Settings.
 import { api, getToken, setToken, isMock, setMock } from './api.js';
-import { h, mount, clear, badge, empty, field, card, toast, openDialog, fmtNum, fmtDateTime, skeletonCard } from './ui.js';
+import { h, mount, clear, badge, empty, field, card, toast, openDialog, fmtDateTime, skeletonCard, keepFocus } from './ui.js';
+import { dataTable, chip } from './table.js';
 import { pageHead, errorCard, prefs, offerReload, deleteJailFlow } from './views.js';
 
 // ---------- theme ----------
@@ -8,6 +9,7 @@ export const getThemePref = () => localStorage.getItem('oxguard.theme') || 'syst
 export function applyTheme(pref = getThemePref()) {
   const r = document.documentElement;
   if (pref === 'light' || pref === 'dark') r.setAttribute('data-theme', pref); else r.removeAttribute('data-theme');
+  if (localStorage.getItem('oxguard.glass') === 'reduced') r.setAttribute('data-glass', 'reduced'); else r.removeAttribute('data-glass');
 }
 
 // ================= Filter tester =================
@@ -50,35 +52,46 @@ export function filterTester(root) {
     const useName = nameSel.value && !dirty;
     const payload = { filter: useName ? nameSel.value : null, failregex: useName ? [] : split(fail.value), prefregex: useName ? null : (pref.value.trim() || null), ignoreregex: useName ? [] : split(ign.value), datepattern: useName ? null : (dp.value.trim() || null), lines: L };
     mount(out, skeletonCard(4));
-    try { render(await api.testFilter(payload), L); } catch (e) { mount(out, errorCard(e)); }
+    try { render(await api.testFilter(payload)); } catch (e) { mount(out, errorCard(e)); }
   }
-  function render(res, L) {
-    const rs = res.results || [];
-    const matched = rs.filter((r) => r.matched && !r.ignored), ignored = rs.filter((r) => r.ignored), none = rs.filter((r) => !r.matched);
+  function render(res) {
+    const rs = (res.results || []).map((r, i) => ({ ...r, n: i + 1, kind: r.error ? 'error' : r.ignored ? 'ignored' : r.matched ? 'matched' : 'none' }));
+    const count = (k) => rs.filter((r) => r.kind === k).length;
+    const none = rs.filter((r) => !r.matched);
     const parts = [];
     if (res.errors && res.errors.length) parts.push(h('div', { class: 'alert alert-danger', role: 'alert' }, h('div', null, h('strong', null, 'The patterns have problems.'), h('ul', null, res.errors.map((e) => h('li', { class: 'ip' }, e))))));
-    parts.push(h('div', { class: 'btn-group', style: 'margin:4px 0 12px' }, badge('ok', `${matched.length} matched`), badge('warn', `${ignored.length} ignored`), badge('neutral', `${none.length} not matched`)));
-    parts.push(h('section', { class: 'card card-flush', 'aria-label': 'Results per line' }, h('div', { class: 'card-body' }, h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-      h('caption', { class: 'sr-only' }, 'Filter results for each pasted line'),
-      h('thead', null, h('tr', null, ['#', 'Result', 'Host', 'Groups', 'Time', 'Line'].map((t, i) => h('th', { scope: 'col', class: i === 0 ? 'num' : null }, t)))),
-      h('tbody', null, rs.map((r, i) => h('tr', null,
-        h('td', { class: 'num muted' }, String(i + 1)),
-        h('td', null, r.error ? badge('danger', 'error') : r.ignored ? badge('warn', 'ignored') : r.matched ? badge('ok', 'match') : badge('neutral', 'no match')),
-        h('td', null, r.host ? h('span', { class: 'ip' }, r.host) : h('span', { class: 'muted' }, '-')),
-        h('td', null, Object.keys(r.groups || {}).length ? Object.entries(r.groups).map(([k, v]) => h('span', { class: 'tag', style: 'margin:0 4px 4px 0' }, `${k}=${v}`)) : h('span', { class: 'muted' }, '-')),
-        h('td', { class: 'ip' }, r.time ? fmtDateTime(r.time) : '-'),
-        h('td', { class: 'ip', style: 'white-space:pre-wrap;overflow-wrap:anywhere;min-width:240px' }, r.error ? r.error : r.line)))))))));
-    if (none.length) parts.push(card(`Unmatched lines (${none.length})`, h('pre', { class: 'code' }, none.map((r) => r.line).join('\n'))));
+    const table = dataTable({
+      id: 'results', caption: 'Filter results for each pasted line', pageSize: 25, rowKey: (r) => r.n,
+      empty: () => empty('search', 'No lines of this kind', 'Pick another result.'),
+      columns: [
+        { key: 'n', label: '#', type: 'num', num: true },
+        { key: 'kind', label: 'Result', type: 'text', cell: (r) => ({ error: badge('danger', 'error'), ignored: badge('warn', 'ignored'), matched: badge('ok', 'match'), none: badge('neutral', 'no match') })[r.kind] },
+        { key: 'host', label: 'Host', type: 'ip', cell: (r) => (r.host ? h('span', { class: 'ip' }, r.host) : h('span', { class: 'muted' }, '-')) },
+        { key: 'groups', label: 'Groups', sortable: false, cell: (r) => (Object.keys(r.groups || {}).length ? h('span', null, Object.entries(r.groups).map(([k, x]) => h('span', { class: 'tag', style: 'margin:0 4px 4px 0' }, `${k}=${x}`))) : h('span', { class: 'muted' }, '-')) },
+        { key: 'time', label: 'Time', type: 'time', cell: (r) => h('span', { class: 'ip' }, r.time ? fmtDateTime(r.time) : '-') },
+        { key: 'line', label: 'Line', sortable: false, wrap: true, cell: (r) => h('span', { class: 'ip' }, r.error || r.line) },
+      ],
+    });
+    let kind = 'all';
+    const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Result' });
+    const options = [['all', `all ${rs.length}`], ['matched', `${count('matched')} matched`], ['ignored', `${count('ignored')} ignored`], ['none', `${count('none')} not matched`]];
+    const draw = () => {
+      keepFocus(chips, () => mount(chips, options.map(([k, label]) => chip(label, kind === k, () => { kind = k; table.resetPage(); draw(); }, 'result-' + k))));
+      table.setRows(kind === 'all' ? rs : rs.filter((r) => r.kind === kind));
+    };
+    draw();
+    parts.push(chips, h('section', { class: 'card card-flush', 'aria-label': 'Results per line' }, h('div', { class: 'card-body' }, table.el)));
+    if (none.length) parts.push(card(`Unmatched lines (${none.length})`, h('pre', { class: 'code', tabindex: '0' }, none.map((r) => r.line).join('\n'))));
     mount(out, parts);
   }
 
   mount(root, pageHead('Filter tester'),
-    h('p', { class: 'muted', style: 'margin:-12px 0 16px;max-width:70ch' }, 'Try a filter against real log lines before it goes into a jail. Nothing here changes the running configuration.'),
+    h('p', { class: 'muted page-sub' }, 'Try a filter against real log lines before it goes into a jail. Nothing here changes the running configuration.'),
     h('form', { onSubmit: run, class: 'grid-2 tester' },
       card('Filter', h('div', { class: 'stack' }, field('Start from an existing filter', nameSel, 'Editing any pattern switches to a custom test.', 'ft-filter'), field('prefregex', pref, null, 'ft-pref'), field('failregex', fail, null, 'ft-fail'), field('ignoreregex', ign, null, 'ft-ign'), field('datepattern', dp, null, 'ft-dp'))),
       card('Log lines', h('div', { class: 'stack' }, field('Lines to test', lines, 'Log lines are treated as plain text and never rendered as markup.', 'ft-lines'),
         h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Run test'), h('button', { class: 'btn', type: 'button', onClick: () => { lines.value = SAMPLE; if (!nameSel.value) { nameSel.value = 'sshd'; loadFilter('sshd'); } } }, 'Insert sample lines'), h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => { lines.value = ''; clear(out); } }, 'Clear'))))),
-    h('div', { style: 'margin-top:16px' }, out));
+    out);
   return () => {};
 }
 
@@ -109,8 +122,8 @@ const SPEC = [
 ];
 const KNOWN = new Set(SPEC.map((s) => s.key));
 
-export function configView(root, params) {
-  let cfg = null;
+export function configView(root, params, query) {
+  let cfg = null, find = '';
   const body = h('div', null, skeletonCard(8));
   const reloadBtn = h('button', { class: 'btn', type: 'button', onClick: doReload }, 'Reload configuration');
   const newBtn = h('button', { class: 'btn btn-primary', type: 'button', onClick: () => newJail() }, 'New jail');
@@ -179,12 +192,15 @@ export function configView(root, params) {
   async function load() {
     try { cfg = await api.config(); } catch (e) { return e.status !== 401 && mount(body, errorCard(e, load)); }
     draw();
+    // "New jail" elsewhere links here with ?new=1
+    if (query?.get('new')) { history.replaceState(null, '', '#/config'); query = null; newJail(); }
   }
   function draw() {
     const names = Object.keys(cfg.jails).sort();
     const sel = params[0] && cfg.jails[params[0]] ? params[0] : names[0];
-    const list = h('ul', { class: 'plain nav', 'aria-label': 'Jails' }, names.map((n) => h('li', null, h('a', { href: '#/config/' + encodeURIComponent(n), 'aria-current': n === sel ? 'page' : null }, h('span', { class: 'ip' }, n), cfg.jails[n].enabled === 'false' ? badge('neutral', 'off', true) : null))));
-    mount(body, h('div', { class: 'cfg-layout' }, card('Jails', list, null, { label: 'Jail list' }), h('div', { class: 'stack' }, sel ? jailEditor(sel) : card('Jails', empty('config', 'No jails yet', 'Create a jail file in jail.d and reload.')), globalEditor())));
+    const list = h('ul', { class: 'plain nav', 'aria-label': 'Jails' }, names.map((n) => h('li', { 'data-name': n.toLowerCase(), hidden: !n.toLowerCase().includes(find) }, h('a', { href: '#/config/' + encodeURIComponent(n), 'aria-current': n === sel ? 'page' : null }, h('span', { class: 'ip' }, n), cfg.jails[n].enabled === 'false' ? badge('neutral', 'off', true) : null))));
+    const search = h('input', { class: 'input', type: 'search', 'aria-label': 'Find a jail', placeholder: 'Find a jail', value: find, autocomplete: 'off', onInput: (e) => { find = e.target.value.trim().toLowerCase(); list.querySelectorAll('li').forEach((li) => { li.hidden = !li.dataset.name.includes(find); }); } });
+    mount(body, h('div', { class: 'cfg-layout' }, card('Jails', h('div', null, search, h('div', { class: 'cfg-list' }, list)), null, { label: 'Jail list' }), h('div', { class: 'stack' }, sel ? jailEditor(sel) : card('Jails', empty('config', 'No jails yet', 'Create a jail file in jail.d and reload.')), globalEditor())));
   }
 
   function jailEditor(name) {
@@ -257,7 +273,7 @@ export function configView(root, params) {
 
   function openPreview(name, full, ch, removed, orig) {
     const vbox = h('div', null, h('span', { class: 'skeleton skeleton-line' }));
-    const diff = h('pre', { class: 'code' });
+    const diff = h('pre', { class: 'code', tabindex: '0' });
     for (const [k, v] of Object.entries(ch)) {
       if (orig[k] !== undefined) diff.append(h('span', { class: 'diff-del' }, `- ${k} = ${orig[k]}`.replace(/\n/g, '\n    ')));
       diff.append(h('span', { class: 'diff-add' }, `+ ${k} = ${v}`.replace(/\n/g, '\n    ')));
@@ -314,12 +330,15 @@ export function settingsView(root) {
     h('label', null, h('input', { type: 'radio', name: 'theme', value: v, checked: getThemePref() === v, onChange: () => { localStorage.setItem('oxguard.theme', v); applyTheme(v); } }), h('span', null, l))));
   const ref = h('select', { class: 'select', id: 's-ref', onChange: (e) => { prefs.refresh = Number(e.target.value); toast(prefs.refresh ? `Refreshing every ${prefs.refresh} s.` : 'Auto refresh is off.'); } },
     [[0, 'Off'], [5, 'Every 5 seconds'], [10, 'Every 10 seconds'], [30, 'Every 30 seconds'], [60, 'Every minute']].map(([v, l]) => h('option', { value: v, selected: prefs.refresh === v }, l)));
+  const glass = () => localStorage.getItem('oxguard.glass') || 'full';
+  const glassSeg = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Glass effect' }, [['full', 'Full'], ['reduced', 'Reduced']].map(([v, l]) =>
+    h('label', null, h('input', { type: 'radio', name: 'glass', value: v, checked: glass() === v, onChange: () => { localStorage.setItem('oxguard.glass', v); applyTheme(); } }), h('span', null, l))));
   const mockSw = h('input', { type: 'checkbox', role: 'switch', checked: isMock(), onChange: (e) => { setMock(e.target.checked); location.hash = '#/overview'; location.reload(); } });
-  mount(root, pageHead('Settings'), h('div', { class: 'stack', style: 'max-width:640px' },
+  mount(root, pageHead('Settings'), h('div', { class: 'grid-2', style: 'max-width:960px' },
     card('API token', h('form', { class: 'stack', onSubmit: (e) => { e.preventDefault(); setToken(tok.value.trim()); toast(tok.value.trim() ? 'Token saved for this browser tab.' : 'Token cleared.'); } },
       field('Bearer token', tok, 'Kept in sessionStorage. It is gone when the tab closes and is only sent to this server.', 's-tok'),
       h('div', { class: 'btn-group' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save token'), h('button', { class: 'btn', type: 'button', onClick: () => { tok.value = ''; setToken(''); toast('Token cleared.'); } }, 'Clear')))),
-    card('Appearance', h('div', { class: 'stack' }, h('div', { class: 'field' }, h('span', { class: 'label', id: 'theme-l' }, 'Theme'), themeSeg, h('div', { class: 'hint' }, 'System follows your operating system setting.')))),
+    card('Appearance', h('div', { class: 'stack' }, h('div', { class: 'field' }, h('span', { class: 'label', id: 'theme-l' }, 'Theme'), themeSeg, h('div', { class: 'hint' }, 'System follows your operating system setting.')), h('div', { class: 'field' }, h('span', { class: 'label' }, 'Glass effect'), glassSeg, h('div', { class: 'hint' }, 'Reduced removes blur and transparency. Your reduce transparency setting does the same.')))),
     card('Refresh', field('Update views', ref, 'Overview, jails and bans refresh on this interval. Live events always stream.', 's-ref')),
     card('Demo data', h('div', { class: 'stack' }, h('label', { class: 'switch' }, mockSw, h('span', { class: 'switch-track' }), h('span', null, 'Use fictional demo data instead of the daemon')), h('p', { class: 'hint' }, 'Useful for a look around. Nothing is sent to the server while this is on.')))));
   return () => {};

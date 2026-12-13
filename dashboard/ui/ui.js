@@ -49,6 +49,13 @@ const ICONS = {
   inbox: 'M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5',
   search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5',
   close: 'M6 6l12 12M18 6L6 18',
+  left: 'M15 6l-6 6 6 6',
+  right: 'M9 6l6 6-6 6',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  sun: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19',
+  collapse: 'M4 5h16v14H4zM9 5v14',
+  pause: 'M9 6v12M15 6v12',
+  play: 'M8 5l11 7-11 7z',
 };
 export function icon(name) {
   return s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, s('path', { d: ICONS[name] || ICONS.inbox }));
@@ -221,12 +228,12 @@ export function nextSort(st, cols, key) {
   const c = cols.find((x) => x.key === key);
   return { key, dir: c && (c.first || (c.num ? 'desc' : 'asc')) };
 }
-/** Run render() and put keyboard focus back on the same sort button (re-render replaces the DOM). */
-export function keepSortFocus(container, render) {
+/** Run render() and put keyboard focus back on the element with the same data-fk (re-render replaces the DOM). */
+export function keepFocus(container, render) {
   const a = document.activeElement;
-  const key = a && container.contains(a) && a.dataset ? a.dataset.sort : null;
+  const key = a && container.contains(a) && a.dataset ? a.dataset.fk : null;
   render();
-  if (key) container.querySelector(`button[data-sort="${CSS.escape(key)}"]`)?.focus();
+  if (key) container.querySelector(`[data-fk="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 // ---------- charts ----------
