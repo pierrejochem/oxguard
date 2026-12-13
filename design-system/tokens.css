@@ -40,6 +40,9 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 26px;
+  --glass-blur: blur(22px) saturate(170%);
   --radius-pill: 999px;
 
   /* ---------- Type ---------- */
@@ -87,7 +90,16 @@
   --border: var(--ox-ink-600);
   --border-strong: var(--ox-steel-500); /* 3:1 for control boundaries */
   --text: var(--ox-paper-100);
-  --text-2: var(--ox-steel-400);
+  --text-2: #a6b7d0;
+  --surface-solid: rgb(22 34 56 / 0.86);  /* cards and tables: near opaque so text contrast holds */
+  --glass: rgb(34 50 80 / 0.55);          /* navigation, toolbars */
+  --glass-strong: rgb(24 37 61 / 0.94);   /* dialogs, sheets, toasts */
+  --glass-rise: rgb(143 163 191 / 0.12);  /* hover and pressed on glass */
+  --glass-hi: rgb(255 255 255 / 0.14);    /* specular edge */
+  --glass-shadow: 0 12px 34px rgb(3 8 18 / 0.28);
+  --ambient-1: #24498a;
+  --ambient-2: #6b2b3c;
+  --ambient-3: #145c55;
   --text-on-solid: var(--ox-ink-900);
   --overlay: rgb(5 9 17 / 0.7);
 
@@ -137,6 +149,15 @@
   --text-2: #46586f;
   --text-on-solid: var(--ox-paper-100);
   --overlay: rgb(14 23 38 / 0.5);
+  --surface-solid: rgb(255 255 255 / 0.9);
+  --glass: rgb(255 255 255 / 0.6);
+  --glass-strong: rgb(255 255 255 / 0.95);
+  --glass-rise: rgb(14 23 38 / 0.05);
+  --glass-hi: rgb(255 255 255 / 0.9);
+  --glass-shadow: 0 4px 14px rgb(14 23 38 / 0.08);
+  --ambient-1: #b9d0f7;
+  --ambient-2: #f7cfc8;
+  --ambient-3: #c3ecdf;
 
   --accent: var(--ox-ember-500);
   --accent-text: var(--ox-ember-700);
@@ -182,6 +203,15 @@
     --text-2: #46586f;
     --text-on-solid: var(--ox-paper-100);
     --overlay: rgb(14 23 38 / 0.5);
+    --surface-solid: rgb(255 255 255 / 0.9);
+    --glass: rgb(255 255 255 / 0.6);
+    --glass-strong: rgb(255 255 255 / 0.95);
+    --glass-rise: rgb(14 23 38 / 0.05);
+    --glass-hi: rgb(255 255 255 / 0.9);
+    --glass-shadow: 0 4px 14px rgb(14 23 38 / 0.08);
+    --ambient-1: #b9d0f7;
+    --ambient-2: #f7cfc8;
+    --ambient-3: #c3ecdf;
     --accent-text: var(--ox-ember-700);
     --accent-soft: rgb(255 90 60 / 0.12);
     --ok: #1f9d68;
@@ -212,4 +242,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
+}
+
+/* Opaque fallbacks: user preference, the dashboard's "Reduced" glass setting, and browsers without backdrop-filter. */
+:root[data-glass="reduced"] {
+  --surface-solid: var(--surface); --glass: var(--surface); --glass-strong: var(--surface); --glass-blur: none;
+  --ambient-1: transparent; --ambient-2: transparent; --ambient-3: transparent;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root:root { --surface-solid: var(--surface); --glass: var(--surface); --glass-strong: var(--surface); --glass-blur: none; --ambient-1: transparent; --ambient-2: transparent; --ambient-3: transparent; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:root { --glass: var(--surface); --glass-strong: var(--surface); }
+}
+@media (prefers-contrast: more) {
+  :root:root { --border: var(--border-strong); --text-2: var(--text); }
 }

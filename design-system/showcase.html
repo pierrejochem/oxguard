@@ -23,7 +23,7 @@
   .space-bar { height: 12px; background: var(--viz-1); border-radius: 2px; }
   .box { width: 64px; height: 44px; background: var(--surface-2); border: 1px solid var(--border-strong); }
   .demo-shell { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; display: grid; grid-template-columns: 200px 1fr; min-height: 240px; }
-  .demo-shell .sidebar { position: static; height: auto; border-right: 1px solid var(--border); }
+  .demo-shell .demo-rail { padding: var(--space-3); border-right: 1px solid var(--border); }
   .demo-shell .logo-l { display: none; }
   [data-theme="light"] .demo-shell .logo-d { display: none; } [data-theme="light"] .demo-shell .logo-l { display: block; }
   .demo-modal { position: static; display: block; margin: 0; }
@@ -166,9 +166,13 @@
   </section>
 
   <section class="sec"><h2>Navigation</h2>
-    <div class="demo-shell"><div class="sidebar"><img class="logo-d" src="../dashboard/ui/logo.svg" alt="oxguard" height="28" style="height:28px"><img class="logo-l" src="../dashboard/ui/logo-light.svg" alt="oxguard" style="height:28px"><ul class="nav"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Jails</a></li><li><a href="#">Bans</a></li></ul></div><div style="padding:16px" class="muted">Page content</div></div>
+    <div class="demo-shell"><div class="demo-rail glass"><img class="logo-d" src="../dashboard/ui/logo.svg" alt="oxguard" height="28" style="height:28px"><img class="logo-l" src="../dashboard/ui/logo-light.svg" alt="oxguard" style="height:28px"><ul class="nav"><li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Jails</a></li><li><a href="#">Bans</a></li></ul></div><div style="padding:16px" class="muted">Page content</div></div>
   </section>
 
+  <section class="sec"><h2>Glass, chips and pagination</h2>
+    <div class="glass" style="padding:var(--space-4);border-radius:var(--radius-xl)"><div class="chips" role="group" aria-label="Chip example"><button class="chip" type="button" aria-pressed="true">sshd <strong>82</strong></button><button class="chip" type="button" aria-pressed="false">permanent <strong>25</strong></button></div></div>
+    <nav class="pager" aria-label="Pagination example" style="margin-top:var(--space-3)"><span>1–10 of 214</span></nav>
+  </section>
   <section class="sec"><h2>Alerts and toasts</h2>
     <div class="col">
       <div class="alert alert-info">Reload to apply the saved override.</div>
