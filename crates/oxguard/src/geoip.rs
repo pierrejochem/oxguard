@@ -26,6 +26,8 @@ struct Inner {
     state: Mutex<State>,
     url: String,
     agent: ureq::Agent,
+    /// Pause after a failed request.
+    backoff: Duration,
 }
 
 struct State {
@@ -72,6 +74,7 @@ impl Geo {
                     worker: false,
                 }),
                 url: url.to_string(),
+                backoff: BACKOFF,
                 agent: config.build().into(),
             }),
         };
@@ -147,7 +150,7 @@ impl Inner {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Send queued addresses to ip-api until the queue is empty.
+    /// Send queued addresses to ip-api until the queue is empty or a request fails.
     fn work(&self) {
         loop {
             let mut s = self.lock();
@@ -173,8 +176,11 @@ impl Inner {
             let mut s = self.lock();
             let now = Instant::now();
             let Ok(answer) = answer else {
-                s.not_before = now + BACKOFF;
-                continue;
+                // Keep the queue but stop: the next lookup starts a new worker,
+                // so nothing is retried while nobody is asking.
+                s.not_before = now + self.backoff;
+                s.worker = false;
+                return;
             };
             s.not_before = now + answer.wait;
             if s.generation != generation {
@@ -227,24 +233,29 @@ fn is_public(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
-            !(v4.is_private()
+            !(a == 0 // "this network", 0.0.0.0/8
+                || v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
                 || v4.is_multicast()
                 || v4.is_documentation()
                 // carrier-grade NAT, 100.64.0.0/10
-                || (a == 100 && b & 0xc0 == 64))
+                || (a == 100 && b & 0xc0 == 64)
+                // benchmarking, 198.18.0.0/15
+                || (a == 198 && b & 0xfe == 18)
+                // reserved 240.0.0.0/4, including broadcast
+                || a >= 240)
         }
         IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
+            let [first, second, ..] = v6.segments();
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 // unique local fc00::/7 and link local fe80::/10
                 || first & 0xfe00 == 0xfc00
-                || first & 0xffc0 == 0xfe80)
+                || first & 0xffc0 == 0xfe80
+                // documentation, 2001:db8::/32
+                || (first == 0x2001 && second == 0x0db8))
         }
     }
 }
@@ -311,10 +322,20 @@ mod tests {
             "fe80::1",
             "fd00::1",
             "::ffff:10.0.0.1",
+            "0.1.2.3",
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.1",
+            "255.255.255.255",
+            "2001:db8::1",
+            "2001:db8:ffff::1",
         ] {
             assert!(!is_public(ip(s)), "{s}");
         }
         assert!(is_public(ip("8.8.8.8")));
+        assert!(is_public(ip("198.17.0.1")));
+        assert!(is_public(ip("198.20.0.1")));
+        assert!(is_public(ip("2001:db9::1")));
         assert!(is_public(ip("2606:4700::1111")));
     }
 
@@ -426,6 +447,19 @@ mod tests {
             sleep_ms(25);
         }
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ip_api_retries_only_when_asked() {
+        let (url, hits) = fake("429 Too Many Requests", "", "");
+        let mut g = remote(&url);
+        Arc::get_mut(&mut g.inner).unwrap().backoff = Duration::from_millis(100);
+        g.country(ip("8.8.8.8"));
+        assert!(poll(|| hits.load(Ordering::SeqCst) == 1));
+        sleep_ms(500);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        g.country(ip("8.8.8.8"));
+        assert!(poll(|| hits.load(Ordering::SeqCst) == 2));
     }
 
     #[test]
