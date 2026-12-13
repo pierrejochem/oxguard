@@ -71,8 +71,10 @@ Two keys in `[Definition]` of `fail2ban.local` set the source:
 
 ```ini
 [Definition]
-geoip = maxmind                                    # off, maxmind (default) or ip-api
-geoip_db = /usr/share/GeoIP/GeoLite2-Country.mmdb  # default; used by maxmind only
+# off, maxmind (default) or ip-api
+geoip = maxmind
+# used by maxmind only; this is the default path
+geoip_db = /usr/share/GeoIP/GeoLite2-Country.mmdb
 ```
 
 Only one source is used at a time. An unknown `geoip` value turns lookups off with a warning.
@@ -91,7 +93,8 @@ warning and shows no country. Two files that work:
   the dashboard does not add it for you.
 
 The file is read into memory. After updating it, reload: **Reload configuration** in the Configuration view,
-`POST /api/v1/reload` or `fail2ban-client reload`. oxguard does not handle `SIGHUP`.
+`POST /api/v1/reload` or `fail2ban-client reload`. Do not send `SIGHUP`: oxguard has no handler for it,
+so the signal stops the daemon.
 
 **ip-api.com** (`ip-api`): no database needed, but the IP addresses being looked up are sent to
 `ip-api.com` over unencrypted HTTP. Private, loopback and other non-public addresses are not sent.
