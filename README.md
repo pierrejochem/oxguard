@@ -63,6 +63,46 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | `GET /filters/{name}`, `POST /filters/test` | filter inspection and regex tester |
 | `GET /metrics` (outside `/api/v1`) | Prometheus text format |
 
+## Country lookup
+
+Top offenders, the Bans view and a jail's banned list show the country of each IP when it is known.
+`/bans`, `/top` and `/jails/{name}` carry it as `country`, a two-letter code or `null`.
+Two keys in `[Definition]` of `fail2ban.local` set the source:
+
+```ini
+[Definition]
+geoip = maxmind                                    # off, maxmind (default) or ip-api
+geoip_db = /usr/share/GeoIP/GeoLite2-Country.mmdb  # default; used by maxmind only
+```
+
+Only one source is used at a time. An unknown `geoip` value turns lookups off with a warning.
+**Global settings** in the Configuration view can change `geoip`, and the change applies at once. Saving there
+writes `geoip` to `fail2ban.d/oxguard.local`, which overrides `fail2ban.local`. `geoip_db` can only be set in
+the config files.
+
+**Local database** (`maxmind`): no database is shipped with oxguard. Without a readable file it logs a
+warning and shows no country. Two files that work:
+
+- [GeoLite2 Country](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/): needs a free MaxMind
+  account; `geoipupdate` downloads and updates it. On Debian and Ubuntu `geoipupdate` writes to
+  `/var/lib/GeoIP/`, so set `geoip_db = /var/lib/GeoIP/GeoLite2-Country.mmdb`.
+- [DB-IP IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite): download the MMDB file,
+  unpack it and point `geoip_db` at it. It is licensed CC BY 4.0, which requires attribution to DB-IP.com;
+  the dashboard does not add it for you.
+
+The file is read into memory. After updating it, reload: **Reload configuration** in the Configuration view,
+`POST /api/v1/reload` or `fail2ban-client reload`. oxguard does not handle `SIGHUP`.
+
+**ip-api.com** (`ip-api`): no database needed, but the IP addresses being looked up are sent to
+`ip-api.com` over unencrypted HTTP. Private, loopback and other non-public addresses are not sent.
+The free service is for non-commercial use only and is rate limited ([terms](https://ip-api.com/docs/legal)).
+
+- Addresses are looked up only when the dashboard or an API client asks for rows that contain them.
+- The request runs in the background, so a new country appears on a later refresh.
+- Requests carry up to 100 addresses, and pause when the service reports its limit is used up.
+- Answers are kept in memory for up to 24 hours.
+- After a failed request, oxguard retries only when an address is asked for again, and not within 60 seconds.
+
 ## What it does
 
 | Area | State |
