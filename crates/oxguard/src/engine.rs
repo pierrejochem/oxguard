@@ -947,7 +947,8 @@ impl Engine {
 
     /// The commands oxguard runs for the active bans: each jail's `actionstart` and, per ban and
     /// action, the rendered `actionban`. `jail` empty = all jails; `q` is an IP substring.
-    /// Commands pass through `redact_secrets`. Jails that are not built yet have no actions.
+    /// Commands pass through `redact_secrets`, and `<matches>` shows as `<log lines>`. Jails that
+    /// are not built yet have no actions.
     pub fn rules(&self, jail: &str, q: &str, limit: usize) -> Rules {
         let jails: Vec<Arc<JailRt>> = self
             .jails()
@@ -974,8 +975,14 @@ impl Engine {
             let Some(j) = jails.iter().find(|j| j.cfg.name == b.jail) else {
                 continue;
             };
+            // Log lines are written by attackers and can name tags such as `<abuseipdb_apikey>`:
+            // show a placeholder instead of rendering them into the command.
+            let shown = Ban {
+                matches: vec!["<log lines>".into()],
+                ..b.clone()
+            };
             for a in &j.actions {
-                let (command, error) = match a.preview_ban(&b) {
+                let (command, error) = match a.preview_ban(&shown) {
                     Ok(None) => continue,
                     Ok(Some(c)) => (Some(redact_secrets(&c)), None),
                     Err(e) => (None, Some(e.to_string())),
@@ -1218,11 +1225,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn rules_render_error_is_isolated() {
-        let d = Dir::new("rules-err");
+    async fn rules_never_show_log_lines() {
+        let d = Dir::new("rules-loglines");
         let rec = Arc::new(Rec::default());
         let e = engine(&d, &rec).await;
-        // a log line that spells `<matches>` makes an action that uses `<matches>` unrenderable
         d.write(
             "action.d/echoes.conf",
             "[Definition]\nactionban = log <matches>\n",
@@ -1232,14 +1238,22 @@ mod tests {
             &jail_conf(&d, 3, "t").replace("= rec", "= rec\n         echoes"),
         );
         assert!(e.reload().await.unwrap().is_empty());
-        restore(&e, "t", "192.0.2.6", now() - 5, None, &["<matches>"]);
+        // attacker text, including one that spells a tag name
+        restore(
+            &e,
+            "t",
+            "192.0.2.6",
+            now() - 5,
+            None,
+            &["<matches>", "Invalid user <port>"],
+        );
         let r = e.rules("", "", 100);
         assert_eq!(r.rules.len(), 2, "{:?}", r.rules);
+        let echoes = r.rules.iter().find(|x| x.action == "echoes").unwrap();
+        assert_eq!(echoes.command.as_deref(), Some("log '<log lines>'"));
+        assert!(echoes.error.is_none());
         let ok = r.rules.iter().find(|x| x.action == "rec").unwrap();
         assert_eq!(ok.command.as_deref(), Some("ban 192.0.2.6"));
-        let bad = r.rules.iter().find(|x| x.action == "echoes").unwrap();
-        assert!(bad.command.is_none());
-        assert!(bad.error.is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]

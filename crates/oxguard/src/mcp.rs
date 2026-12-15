@@ -11,6 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
+use std::net::IpAddr;
 
 /// Protocol versions this server speaks, newest first.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -26,8 +27,17 @@ fn rpc_err(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-/// A browser page on another origin must not drive the daemon, even with a leaked token
-/// (DNS rebinding): an `Origin` header has to match `Host`. Clients without one pass.
+/// The host name of a `Host` header value: no port, no brackets.
+fn host_name(host: &str) -> &str {
+    match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+    }
+}
+
+/// Browsers send an `Origin`; other MCP clients do not. A browser page must come from the
+/// daemon's own origin and reach it through `localhost` or an IP address. A DNS-rebinding page
+/// has a matching `Host` and `Origin`, but both name the attacker's domain, which is neither.
 fn origin_ok(h: &HeaderMap) -> bool {
     let Some(origin) = h.get(header::ORIGIN) else {
         return true;
@@ -41,7 +51,63 @@ fn origin_ok(h: &HeaderMap) -> bool {
         .ok()
         .and_then(|o| o.split_once("://"))
         .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
-    !host.is_empty() && origin_host == Some(host)
+    let name = host_name(host);
+    let local = name.eq_ignore_ascii_case("localhost") || name.parse::<IpAddr>().is_ok();
+    !host.is_empty() && origin_host == Some(host) && local
+}
+
+/// Option names that hold credentials.
+fn sensitive(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["key", "token", "secret", "pass"]
+        .iter()
+        .any(|k| n.contains(k))
+}
+
+/// Mask the value of every `name=value` pair whose name holds a credential, as in the
+/// parameters of `action = cloudflare[cftoken=..., cfuser=...]`.
+fn mask_pairs(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut last, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b'=' {
+            let mut start = i;
+            while start > 0
+                && (b[start - 1].is_ascii_alphanumeric()
+                    || matches!(b[start - 1], b'_' | b'-' | b'.'))
+            {
+                start -= 1;
+            }
+            if start < i && sensitive(&s[start..i]) {
+                let end = (i + 1..b.len())
+                    .find(|&p| matches!(b[p], b',' | b']' | b'\n'))
+                    .unwrap_or(b.len());
+                if end > i + 1 {
+                    out.push_str(&s[last..=i]);
+                    out.push_str("***");
+                    last = end;
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// A jail's effective options with credentials masked.
+fn mask_options(options: &mut Value) {
+    for (name, value) in options.as_object_mut().into_iter().flatten() {
+        if let Some(text) = value.as_str() {
+            *value = json!(if sensitive(name) {
+                "***".to_string()
+            } else {
+                mask_pairs(text)
+            });
+        }
+    }
 }
 
 /// `POST /mcp`.
@@ -239,6 +305,7 @@ async fn call(app: &App, params: &Value) -> Result<Value, RpcErr> {
                 let mut v = app.engine.jail_json(&j, true);
                 add_country(geo, &mut v["banned"]);
                 label_log_lines(&mut v["banned"]);
+                mask_options(&mut v["options"]);
                 Ok(text_result(&v))
             }
             Err(e) => Ok(tool_error(&e.to_string())),
@@ -549,6 +616,48 @@ mod tests {
         assert_eq!(v["result"], json!({}));
         let (st, _) = http(&app, &[host], ping).await;
         assert_eq!(st, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rebinding_host_is_forbidden() {
+        let (dir, app) = rules_app("mcp-rebind", false).await;
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        // a rebound page sends a matching Host and Origin, both naming the attacker's domain
+        let evil = [
+            ("host", "evil.example:8710"),
+            ("origin", "http://evil.example:8710"),
+        ];
+        assert_eq!(http(&app, &evil, ping).await.0, StatusCode::FORBIDDEN);
+        for (host, origin) in [
+            ("localhost:8710", "http://localhost:8710"),
+            ("127.0.0.1:8710", "http://127.0.0.1:8710"),
+            ("[::1]:8710", "http://[::1]:8710"),
+        ] {
+            let (st, _) = http(&app, &[("host", host), ("origin", origin)], ping).await;
+            assert_eq!(st, StatusCode::OK, "{host}");
+        }
+        // clients that are not browsers send no Origin and may use any Host (reverse proxy)
+        let (st, _) = http(&app, &[("host", "oxguard.example.net")], ping).await;
+        assert_eq!(st, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn get_jail_masks_secret_options() {
+        let (dir, app) = rules_app("mcp-opts", false).await;
+        let jail = std::fs::read_to_string(dir.join("jail.conf")).unwrap();
+        let jail = jail.replace(
+            "action = rec",
+            "action = rec[cftoken=zzz-secret, cfuser=me]\ncftoken = abc123-secret\nmyport = 22",
+        );
+        std::fs::write(dir.join("jail.conf"), jail).unwrap();
+        assert!(app.engine.reload().await.unwrap().is_empty());
+        let r = tool(&app, "get_jail", json!({"name": "t"})).await;
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("abc123-secret"), "{text}");
+        assert!(!text.contains("zzz-secret"), "{text}");
+        assert!(text.contains("cfuser=me"), "{text}");
+        assert!(text.contains("\"myport\":\"22\""), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

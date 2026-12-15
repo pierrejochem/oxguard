@@ -78,6 +78,20 @@ test('navigates every page without errors or foreign requests', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('the firewall setup card keeps keyboard focus over a refresh', async ({ page }) => {
+  await page.addInitScript((t) => {
+    sessionStorage.setItem('oxguard.token', t);
+    localStorage.setItem('oxguard.refresh', '1');
+  }, TOKEN);
+  await page.goto('/#/firewall');
+  const code = page.locator('pre.code').first();
+  await expect(code).toBeVisible();
+  await code.focus();
+  await expect(code).toBeFocused();
+  await page.waitForTimeout(2500); // two or more refresh ticks
+  await expect(code).toBeFocused();
+});
+
 test('lists the e2e jail and opens its detail page', async ({ page }) => {
   await signedIn(page, '#/jails');
   const link = page.getByRole('link', { name: 'e2e', exact: true });

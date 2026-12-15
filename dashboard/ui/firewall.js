@@ -74,7 +74,7 @@ export function firewall(root, _rest, params = new URLSearchParams()) {
     for (const r of rows) n.set(r.jail, (n.get(r.jail) || 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  let moreJails = false;
+  let moreJails = false, setupSig = null;
   function draw() {
     if (!data) return;
     // free-text search also covers the action and the command
@@ -92,7 +92,9 @@ export function firewall(root, _rest, params = new URLSearchParams()) {
       if (!box.contains(table.el)) mount(box, h('section', { class: 'card card-flush', 'aria-label': 'Firewall rules' }, h('div', { class: 'card-body' }, table.el)));
       table.setRows(rows);
     }
-    mount(setupBox, setupCard(data.setup));
+    // rebuild only on a change: a refresh must not drop keyboard focus or a text selection
+    const sig = JSON.stringify(data.setup);
+    if (sig !== setupSig) { setupSig = sig; mount(setupBox, setupCard(data.setup)); }
   }
   mount(root, pageHead('Firewall'),
     h('div', { class: 'toolbar glass' },

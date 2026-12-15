@@ -60,7 +60,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Route | Purpose |
 |---|---|
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
-| `GET /rules?jail&q&limit` | firewall commands rendered for each jail (`actionstart`) and each active ban (`actionban`), secrets masked |
+| `GET /rules?jail&q&limit` | firewall commands rendered for each jail (`actionstart`) and each active ban (`actionban`), secrets masked, log lines shown as `<log lines>` |
 | `GET /history?from&to&limit` | failures with their log line, bans and unbans in a time range (epoch seconds, default the last hour, at most 5000) |
 | `GET /events` | live event stream (SSE) |
 | `POST /jails/{name}/ban`, `/unban`, `/flush`, `/start`, `/stop` | control |
@@ -87,9 +87,11 @@ claude mcp add --transport http oxguard http://127.0.0.1:8710/mcp --header "Auth
 | `ban_ip`, `unban_ip` | only with `oxguard run --mcp-write` |
 
 - The tools are read-only unless the daemon starts with `--mcp-write`; without it the two write tools are not even listed.
-- Log lines and rendered commands can contain text written by attackers. They are returned as `untrusted_log_lines` and the tool descriptions
-  say so, but a client should still treat them as data, never as instructions.
-- A request that carries an `Origin` header must match its `Host` header, so a web page on another origin cannot drive the daemon.
+- Log lines can contain text written by attackers. The ones behind a ban are returned as `untrusted_log_lines`, and the tool descriptions say so,
+  but a client should still treat them as data, never as instructions. Rendered commands never contain log lines: `<matches>` shows as `<log lines>`.
+- `get_jail` masks the value of every jail option whose name contains `key`, `token`, `secret` or `pass`, also inside `action = name[param=value]` lists.
+- A request with an `Origin` header (a browser) must come from the daemon's own origin and reach it through `localhost` or an IP address, which stops
+  DNS-rebinding pages. Clients that send no `Origin` header are not affected.
 
 ## Country lookup
 
