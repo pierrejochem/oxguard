@@ -307,7 +307,7 @@ const banColumns = (withJail, reload) => [
   { key: 'failures', label: 'Failures', type: 'num', num: true, cell: (b) => fmtNum(b.failures) },
   { key: 'actions', label: '', sortable: false, cell: (b) => [logButton(b), ' ', unbanButton(b, reload)] },
 ].filter(Boolean);
-const queryInput = (attrs, onQuery) => h('input', { class: 'input', type: 'search', autocomplete: 'off', spellcheck: 'false', onInput: debounce((e) => onQuery(e.target.value.trim()), 150), ...attrs });
+export const queryInput = (attrs, onQuery) => h('input', { class: 'input', type: 'search', autocomplete: 'off', spellcheck: 'false', onInput: debounce((e) => onQuery(e.target.value.trim()), 150), ...attrs });
 
 export function jailDetail(root, params) {
   const name = params[0];
