@@ -4,6 +4,7 @@ import { h, mount, field, openDialog } from './ui.js';
 import { createShell } from './nav.js';
 import { openPalette } from './palette.js';
 import { overview, jails, jailDetail, bans } from './views.js';
+import { firewall } from './firewall.js';
 import { filterTester, configView, settingsView, applyTheme } from './views2.js';
 
 applyTheme();
@@ -12,6 +13,7 @@ const ROUTES = [
   { path: 'overview', title: 'Overview', icon: 'overview', view: overview },
   { path: 'jails', title: 'Jails', icon: 'jails', view: jails, detail: jailDetail },
   { path: 'bans', title: 'Bans', icon: 'bans', view: bans },
+  { path: 'firewall', title: 'Firewall', icon: 'firewall', view: firewall },
   { path: 'filters', title: 'Filter tester', icon: 'filters', view: filterTester },
   { path: 'config', title: 'Configuration', icon: 'config', view: configView, detail: configView },
   { path: 'settings', title: 'Settings', icon: 'settings', view: settingsView },

@@ -48,7 +48,7 @@ Set `OXGUARD_TOKEN` (16+ characters) to supply your own. Without the token the A
 
 ## Dashboard and API
 
-Views: Overview (tiles, failures and bans chart, top offenders, log entries for a selected range, live events), Jails, Bans, Filter tester,
+Views: Overview (tiles, failures and bans chart, top offenders, log entries for a selected range, live events), Jails, Bans, Firewall (the commands oxguard runs for each active ban, read-only), Filter tester,
 Configuration (edit jails, validate, reload) and Settings. `Ctrl/Cmd+K` or `/` opens a command palette.
 Tables are paginated, and the ban list accepts queries such as `jail:sshd country:CN failures:>5`
 (also `ip:203.0.113.0/24` and `is:permanent`); the query is kept in the URL. The layout works on phones,
@@ -60,12 +60,38 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 | Route | Purpose |
 |---|---|
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
+| `GET /rules?jail&q&limit` | firewall commands rendered for each jail (`actionstart`) and each active ban (`actionban`), secrets masked, log lines shown as `<log lines>` |
 | `GET /history?from&to&limit` | failures with their log line, bans and unbans in a time range (epoch seconds, default the last hour, at most 5000) |
 | `GET /events` | live event stream (SSE) |
 | `POST /jails/{name}/ban`, `/unban`, `/flush`, `/start`, `/stop` | control |
 | `GET /config`, `POST /config/jails`, `PUT`/`DELETE /config/jails/{name}`, `PUT /config/global`, `POST /config/validate`, `POST /reload` | configuration |
 | `GET /filters/{name}`, `POST /filters/test` | filter inspection and regex tester |
 | `GET /metrics` (outside `/api/v1`) | Prometheus text format |
+
+## MCP server
+
+The daemon speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /mcp` (Streamable HTTP, JSON responses, no sessions)
+on the same port and with the same bearer token as the API. `GET /mcp` answers 405.
+
+```sh
+claude mcp add --transport http oxguard http://127.0.0.1:8710/mcp --header "Authorization: Bearer <token>"
+```
+
+| Tool | Returns |
+|---|---|
+| `list_rules` | the firewall commands from `GET /rules` (`jail`, `ip`, `limit` filters) |
+| `list_bans` | active bans (`jail`, `ip`, `limit`) |
+| `get_jail` | one jail's settings and bans |
+| `get_status` | version, uptime, jail and ban counts |
+| `explain_ip` | why an address is blocked: its bans, the log lines behind them and the commands |
+| `ban_ip`, `unban_ip` | only with `oxguard run --mcp-write` |
+
+- The tools are read-only unless the daemon starts with `--mcp-write`; without it the two write tools are not even listed.
+- Log lines can contain text written by attackers. The ones behind a ban are returned as `untrusted_log_lines`, and the tool descriptions say so,
+  but a client should still treat them as data, never as instructions. Rendered commands never contain log lines: `<matches>` shows as `<log lines>`.
+- `get_jail` masks the value of every jail option whose name contains `key`, `token`, `secret` or `pass`, also inside `action = name[param=value]` lists.
+- A request with an `Origin` header (a browser) must come from the daemon's own origin and reach it through `localhost` or an IP address, which stops
+  DNS-rebinding pages. Clients that send no `Origin` header are not affected.
 
 ## Country lookup
 

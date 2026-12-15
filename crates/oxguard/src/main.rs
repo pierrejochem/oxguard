@@ -5,6 +5,7 @@ mod clock;
 mod engine;
 mod geoip;
 mod journal;
+mod mcp;
 mod pickle;
 mod socket;
 mod tail;
@@ -56,6 +57,9 @@ enum Cmd {
         /// Do not open the control socket.
         #[arg(long)]
         no_socket: bool,
+        /// Let MCP clients ban and unban addresses (the MCP tools are read-only without it).
+        #[arg(long)]
+        mcp_write: bool,
     },
     /// Load every jail, filter and action and report problems.
     Check,
@@ -127,9 +131,10 @@ async fn main() {
             dry_run,
             socket,
             no_socket,
+            mcp_write,
         } => {
             let socket = (!no_socket).then_some(socket);
-            run(&dir, &listen, db, &token_file, dry_run, socket).await
+            run(&dir, &listen, db, &token_file, dry_run, socket, mcp_write).await
         }
     };
     std::process::exit(code);
@@ -246,6 +251,7 @@ async fn run(
     token_file: &PathBuf,
     dry_run: bool,
     socket: Option<PathBuf>,
+    mcp_write: bool,
 ) -> i32 {
     let token = match std::env::var("OXGUARD_TOKEN")
         .ok()
@@ -286,6 +292,7 @@ async fn run(
     let app = web::App {
         engine: engine.clone(),
         token: Arc::new(token),
+        mcp_write,
     };
     let listener = match tokio::net::TcpListener::bind(listen).await {
         Ok(l) => l,

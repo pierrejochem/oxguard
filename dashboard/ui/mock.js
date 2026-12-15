@@ -313,6 +313,21 @@ export async function handle(method, path, body) {
     const needle = (q.get('q') || '').toLowerCase(), jail = q.get('jail') || '', lim = +q.get('limit') || 500;
     return ok(bans.filter((b) => (!jail || b.jail === jail) && (!needle || b.ip.includes(needle) || b.jail.includes(needle))).sort((a, b) => b.banned_at - a.banned_at).slice(0, lim));
   }
+  if (method === 'GET' && p === '/rules') {
+    const needle = (q.get('q') || '').toLowerCase(), jail = q.get('jail') || '', lim = +q.get('limit') || 500;
+    const cmd = (action, j, ip) => {
+      const v6 = ip.includes(':');
+      if (action.startsWith('nftables')) return `nft add element inet oxguard addr-set-${j} { ${ip} }`;
+      if (action.startsWith('sendmail')) return `printf %b "Subject: [oxguard] ${j}: banned ${ip}\\n" | /usr/sbin/sendmail -f oxguard root`;
+      return `${v6 ? 'ip6tables' : 'iptables'} -I f2b-${j} 1 -s ${ip} -j REJECT`;
+    };
+    const rules = [];
+    for (const b of bans.filter((x) => (!jail || x.jail === jail) && (!needle || x.ip.includes(needle))).sort((a, c) => c.banned_at - a.banned_at)) {
+      for (const a of jails[b.jail].actions) rules.push({ jail: b.jail, action: a, ip: b.ip, country: b.country, family: b.ip.includes(':') ? 'inet6' : 'inet4', command: cmd(a, b.jail, b.ip), error: null, banned_at: b.banned_at, expires_at: b.expires_at });
+    }
+    const setup = Object.values(jails).filter((j) => j.enabled && (!jail || j.name === jail)).flatMap((j) => j.actions.map((a) => ({ jail: j.name, action: a, start: a.startsWith('nftables') ? `nft add table inet oxguard; nft add set inet oxguard addr-set-${j.name} { type ipv4_addr; }` : a.startsWith('sendmail') ? null : `iptables -N f2b-${j.name}`, error: null })));
+    return ok({ setup, rules: rules.slice(0, lim) });
+  }
   if (method === 'GET' && p === '/top') {
     const lim = +q.get('limit') || 10;
     return ok(ipPool.slice(0, 14).map((ip, i) => ({ ip, country: countryOf(ip), failures: Math.round(60 / (i + 1.4)) + (i % 3), bans: Math.max(0, 3 - Math.floor(i / 3)), last_seen: now() - 40 * (i + 1) - (i * 137) % 600 })).sort((a, b) => b.failures - a.failures).slice(0, lim));

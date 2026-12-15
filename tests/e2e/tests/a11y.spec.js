@@ -3,7 +3,7 @@
 const { test, expect } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
 
-const PAGES = ['overview', 'jails', 'jails/sshd', 'bans', 'filters', 'config', 'settings'];
+const PAGES = ['overview', 'jails', 'jails/sshd', 'bans', 'firewall', 'filters', 'config', 'settings'];
 
 async function check(page, label) {
   // let entrance animations finish, axe would otherwise measure half-transparent text

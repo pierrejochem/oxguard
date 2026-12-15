@@ -25,6 +25,8 @@ use tokio_stream::StreamExt;
 pub struct App {
     pub engine: Engine,
     pub token: Arc<String>,
+    /// Whether MCP clients may ban and unban (`--mcp-write`).
+    pub mcp_write: bool,
 }
 
 struct ApiError(StatusCode, String);
@@ -118,6 +120,7 @@ pub fn router(app: App) -> Router {
         .route("/jails/{name}/start", post(start))
         .route("/jails/{name}/stop", post(stop))
         .route("/bans", get(bans))
+        .route("/rules", get(rules))
         .route("/top", get(top))
         .route("/timeseries", get(timeseries))
         .route("/history", get(history))
@@ -186,6 +189,10 @@ pub fn router(app: App) -> Router {
             get(|| async { asset!("../../../dashboard/ui/views2.js", "text/javascript") }),
         )
         .route(
+            "/assets/firewall.js",
+            get(|| async { asset!("../../../dashboard/ui/firewall.js", "text/javascript") }),
+        )
+        .route(
             "/assets/mock.js",
             get(|| async { asset!("../../../dashboard/ui/mock.js", "text/javascript") }),
         )
@@ -204,6 +211,12 @@ pub fn router(app: App) -> Router {
         .route(
             "/metrics",
             get(metrics).layer(middleware::from_fn_with_state(app.clone(), auth)),
+        )
+        .route(
+            "/mcp",
+            post(crate::mcp::post)
+                .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
+                .layer(middleware::from_fn_with_state(app.clone(), auth)),
         )
         .nest("/api/v1", api)
         .layer(middleware::from_fn(security_headers))
@@ -232,7 +245,7 @@ async fn jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
 }
 
 /// Add `country` (two-letter code or null) to every row that has an `ip`.
-fn add_country(geo: &Geo, rows: &mut Value) {
+pub(crate) fn add_country(geo: &Geo, rows: &mut Value) {
     for row in rows.as_array_mut().into_iter().flatten() {
         if let Some(ip) = row["ip"].as_str().and_then(|s| s.parse().ok()) {
             row["country"] = json!(geo.country(ip));
@@ -294,6 +307,18 @@ async fn bans(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
     );
     let mut v = serde_json::to_value(v).unwrap_or_default();
     add_country(a.engine.geo(), &mut v);
+    Json(v)
+}
+
+/// The firewall commands rendered for the jails and active bans.
+async fn rules(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
+    let r = a.engine.rules(
+        q.jail.as_deref().unwrap_or(""),
+        q.q.as_deref().unwrap_or(""),
+        q.limit.unwrap_or(500).min(5000),
+    );
+    let mut v = serde_json::to_value(r).unwrap_or_default();
+    add_country(a.engine.geo(), &mut v["rules"]);
     Json(v)
 }
 
@@ -778,7 +803,7 @@ async fn metrics(State(a): State<App>) -> impl IntoResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -848,6 +873,7 @@ mod tests {
         let a = App {
             engine,
             token: Arc::new(String::new()),
+            mcp_write: false,
         };
         (dir, a)
     }
@@ -938,6 +964,113 @@ mod tests {
             assert_eq!(g.geoip_db, defaults.geoip_db, "{value:?}");
             assert_eq!(g.geoip, defaults.geoip, "{value:?}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// An app with one enabled jail `t` whose action `rec` runs `ban <ip>`.
+    pub(crate) async fn rules_app(tag: &str, mcp_write: bool) -> (std::path::PathBuf, App) {
+        let dir = std::env::temp_dir().join(format!("oxguard-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["filter.d", "action.d"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let write = |file: &str, text: String| std::fs::write(dir.join(file), text).unwrap();
+        write("fail2ban.conf", "[Definition]\n".into());
+        write("log", String::new());
+        write(
+            "filter.d/t.conf",
+            "[Definition]\nfailregex = ^bad <HOST>$\n".into(),
+        );
+        write(
+            "action.d/rec.conf",
+            "[Definition]\nactionstart = start\nactionban = ban <ip>\n".into(),
+        );
+        write(
+            "jail.conf",
+            format!(
+                "[t]\nenabled = true\nfilter = t\nlogpath = {}/log\naction = rec\nignoreself = false\n",
+                dir.display()
+            ),
+        );
+        let engine = Engine::new(
+            dir.to_str().unwrap(),
+            Some(dir.join("db.sqlite3").to_str().unwrap()),
+            Arc::new(crate::engine::DryRunner),
+        )
+        .await
+        .unwrap();
+        let a = App {
+            engine,
+            token: Arc::new("a-test-token-of-16-chars".into()),
+            mcp_write,
+        };
+        (dir, a)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_route_returns_setup_and_rules() {
+        let (dir, a) = rules_app("webrules", false).await;
+        a.engine
+            .ban_ip("t", "192.0.2.9".parse().unwrap())
+            .await
+            .unwrap();
+        let q = BansQ {
+            q: None,
+            jail: None,
+            limit: None,
+        };
+        let Json(v) = rules(State(a.clone()), Query(q)).await;
+        assert!(v["setup"].is_array(), "{v}");
+        assert_eq!(v["setup"][0]["start"], "start");
+        assert_eq!(v["rules"][0]["ip"], "192.0.2.9");
+        assert_eq!(v["rules"][0]["command"], "ban 192.0.2.9");
+        assert!(v["rules"][0].get("country").is_some(), "{v}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Status line of a raw HTTP/1.1 GET against a real listener serving `router(a)`.
+    async fn get_status(a: &App, path: &str, bearer: Option<&str>) -> String {
+        use std::future::IntoFuture;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router(a.clone())).into_future());
+        let auth = bearer
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\n{auth}Connection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        out.lines().next().unwrap_or_default().to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_route_requires_token() {
+        let (dir, a) = rules_app("webrules-auth", false).await;
+        assert!(get_status(&a, "/api/v1/rules", None).await.contains("401"));
+        assert!(
+            get_status(&a, "/api/v1/rules", Some("wrong-wrong-wrong-wrong"))
+                .await
+                .contains("401")
+        );
+        assert!(
+            get_status(&a, "/api/v1/rules", Some("a-test-token-of-16-chars"))
+                .await
+                .contains("200")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mcp_route_needs_token_and_has_no_get_stream() {
+        let (dir, a) = rules_app("webmcp", false).await;
+        assert!(get_status(&a, "/mcp", None).await.contains("401"));
+        assert!(get_status(&a, "/mcp", Some("a-test-token-of-16-chars"))
+            .await
+            .contains("405"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

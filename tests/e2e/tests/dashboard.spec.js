@@ -63,6 +63,7 @@ test('navigates every page without errors or foreign requests', async ({ page })
     ['Overview', 'overview'],
     ['Jails', 'jails'],
     ['Bans', 'bans'],
+    ['Firewall', 'firewall'],
     ['Filter tester', 'filters'],
     ['Configuration', 'config'],
     ['Settings', 'settings'],
@@ -75,6 +76,20 @@ test('navigates every page without errors or foreign requests', async ({ page })
   }
   expect(foreign, 'the dashboard must not contact other hosts').toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('the firewall setup card keeps keyboard focus over a refresh', async ({ page }) => {
+  await page.addInitScript((t) => {
+    sessionStorage.setItem('oxguard.token', t);
+    localStorage.setItem('oxguard.refresh', '1');
+  }, TOKEN);
+  await page.goto('/#/firewall');
+  const code = page.locator('pre.code').first();
+  await expect(code).toBeVisible();
+  await code.focus();
+  await expect(code).toBeFocused();
+  await page.waitForTimeout(2500); // two or more refresh ticks
+  await expect(code).toBeFocused();
 });
 
 test('lists the e2e jail and opens its detail page', async ({ page }) => {
@@ -101,6 +116,18 @@ test('shows a brute force as a ban and unbans it from the UI', async ({ page }) 
   await expect(row.getByRole('link', { name: 'e2e' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: QUIET_IP })).toHaveCount(0);
   await expect.poll(() => fs.readFileSync(actionsLog, 'utf8')).toContain(`+${BAD_IP}`);
+
+  // the Firewall page shows the command oxguard ran for this ban
+  await page.goto('/#/firewall');
+  await expect(page.getByRole('heading', { level: 1, name: 'Firewall' })).toBeVisible();
+  const rule = page.getByRole('row').filter({ hasText: BAD_IP });
+  await expect(rule).toBeVisible();
+  await expect(rule).toContainText(`banned ${BAD_IP} (family: inet4)`);
+  await expect(rule.getByRole('link', { name: 'e2e' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Setup commands' })).toBeVisible();
+  await expect(page.getByText('e2e · dummy')).toBeVisible();
+  await page.goto('/#/bans');
+  await expect(row).toBeVisible();
 
   // search filter
   await page.getByRole('searchbox').or(page.getByPlaceholder(/search|filter/i)).first().fill('198.51.100');

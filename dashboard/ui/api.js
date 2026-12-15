@@ -65,6 +65,7 @@ export const api = {
   start: (n) => request('POST', `/jails/${enc(n)}/start`),
   stop: (n) => request('POST', `/jails/${enc(n)}/stop`),
   bans: ({ q = '', jail = '', limit = 500 } = {}) => request('GET', '/bans' + qs({ q, jail, limit })),
+  rules: ({ q = '', jail = '', limit = 500 } = {}) => request('GET', '/rules' + qs({ q, jail, limit })),
   top: (limit = 10, window = 3600) => request('GET', '/top' + qs({ limit, window })),
   timeseries: (window = 3600) => request('GET', '/timeseries' + qs({ window })),
   history: (from, to, window) => request('GET', '/history' + qs({ from, to, window })), // window only steers the demo data

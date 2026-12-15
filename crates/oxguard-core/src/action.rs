@@ -316,6 +316,10 @@ impl Action {
     pub fn unban(&self, r: &dyn Runner, ban: &Ban) -> Result<()> {
         self.exec_checked(r, "actionunban", ban)
     }
+    /// Rendered `actionstart` text (no ban involved), for the firewall view.
+    pub fn preview_start(&self) -> Result<Option<String>> {
+        self.render("actionstart", None)
+    }
     /// Rendered `actionban` text, for the dashboard preview.
     pub fn preview_ban(&self, ban: &Ban) -> Result<Option<String>> {
         self.render("actionban", Some(ban))
@@ -559,6 +563,24 @@ mod tests {
             a.preview_ban(&ban("2001:db8::9")).unwrap().unwrap(),
             "six S-strict"
         );
+    }
+
+    #[test]
+    fn preview_start_renders_actionstart() {
+        let mut tags = Options::new();
+        tags.insert("name".into(), "sshd".into());
+        let ini = Ini::parse("[Definition]\nactionstart = echo start <name>\n", "test").unwrap();
+        let a = Action::from_ini("t".into(), &ini, &Options::new(), &tags).unwrap();
+        assert_eq!(
+            a.preview_start().unwrap().as_deref(),
+            Some("echo start sshd")
+        );
+    }
+
+    #[test]
+    fn preview_start_none_when_undefined() {
+        let a = inline("[Definition]\nactionban = x\n");
+        assert_eq!(a.preview_start().unwrap(), None);
     }
 
     #[test]
