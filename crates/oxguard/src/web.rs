@@ -25,6 +25,8 @@ use tokio_stream::StreamExt;
 pub struct App {
     pub engine: Engine,
     pub token: Arc<String>,
+    /// Whether MCP clients may ban and unban (`--mcp-write`).
+    pub mcp_write: bool,
 }
 
 struct ApiError(StatusCode, String);
@@ -206,6 +208,12 @@ pub fn router(app: App) -> Router {
             "/metrics",
             get(metrics).layer(middleware::from_fn_with_state(app.clone(), auth)),
         )
+        .route(
+            "/mcp",
+            post(crate::mcp::post)
+                .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
+                .layer(middleware::from_fn_with_state(app.clone(), auth)),
+        )
         .nest("/api/v1", api)
         .layer(middleware::from_fn(security_headers))
         .with_state(app)
@@ -233,7 +241,7 @@ async fn jail(State(a): State<App>, Path(n): Path<String>) -> ApiResult {
 }
 
 /// Add `country` (two-letter code or null) to every row that has an `ip`.
-fn add_country(geo: &Geo, rows: &mut Value) {
+pub(crate) fn add_country(geo: &Geo, rows: &mut Value) {
     for row in rows.as_array_mut().into_iter().flatten() {
         if let Some(ip) = row["ip"].as_str().and_then(|s| s.parse().ok()) {
             row["country"] = json!(geo.country(ip));
@@ -791,7 +799,7 @@ async fn metrics(State(a): State<App>) -> impl IntoResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -861,6 +869,7 @@ mod tests {
         let a = App {
             engine,
             token: Arc::new(String::new()),
+            mcp_write: false,
         };
         (dir, a)
     }
@@ -954,7 +963,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     /// An app with one enabled jail `t` whose action `rec` runs `ban <ip>`.
-    async fn rules_app(tag: &str) -> (std::path::PathBuf, App) {
+    pub(crate) async fn rules_app(tag: &str, mcp_write: bool) -> (std::path::PathBuf, App) {
         let dir = std::env::temp_dir().join(format!("oxguard-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["filter.d", "action.d"] {
@@ -988,13 +997,14 @@ mod tests {
         let a = App {
             engine,
             token: Arc::new("a-test-token-of-16-chars".into()),
+            mcp_write,
         };
         (dir, a)
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn rules_route_returns_setup_and_rules() {
-        let (dir, a) = rules_app("webrules").await;
+        let (dir, a) = rules_app("webrules", false).await;
         a.engine
             .ban_ip("t", "192.0.2.9".parse().unwrap())
             .await
@@ -1036,7 +1046,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn rules_route_requires_token() {
-        let (dir, a) = rules_app("webrules-auth").await;
+        let (dir, a) = rules_app("webrules-auth", false).await;
         assert!(get_status(&a, "/api/v1/rules", None).await.contains("401"));
         assert!(
             get_status(&a, "/api/v1/rules", Some("wrong-wrong-wrong-wrong"))
@@ -1048,6 +1058,15 @@ mod tests {
                 .await
                 .contains("200")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mcp_route_needs_token_and_has_no_get_stream() {
+        let (dir, a) = rules_app("webmcp", false).await;
+        assert!(get_status(&a, "/mcp", None).await.contains("401"));
+        assert!(get_status(&a, "/mcp", Some("a-test-token-of-16-chars"))
+            .await
+            .contains("405"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

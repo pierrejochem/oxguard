@@ -996,6 +996,13 @@ impl Engine {
         Rules { setup, rules }
     }
 
+    /// Put a ban straight into a jail's tracker, as a restore would (tests only).
+    #[cfg(test)]
+    pub(crate) fn test_restore(&self, ban: Ban) {
+        let j = self.jail(&ban.jail).unwrap();
+        lock(&j.state).tracker.restore(ban);
+    }
+
     /// All active bans, optionally filtered.
     pub fn all_bans(&self, q: &str, jail: &str, limit: usize) -> Vec<Ban> {
         let mut out: Vec<Ban> = self
