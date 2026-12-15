@@ -2,13 +2,14 @@
 
 use crate::geoip::Geo;
 use crate::tail;
-use oxguard_core::action::{Action, Runner};
+use oxguard_core::action::{redact_secrets, Action, Runner};
 use oxguard_core::db::{Db, Event};
 use oxguard_core::filter::{Filter, FilterDef, Outcome};
 use oxguard_core::ini::{ConfigDir, Options};
 use oxguard_core::jail::{load_global, load_jails, Backend, GlobalConfig, JailConfig};
 use oxguard_core::tracker::{Ban, Tracker};
 use oxguard_core::{Error, Result};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -55,6 +56,41 @@ impl JailRt {
     pub fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
+}
+
+/// What one action of a jail runs when the jail starts (`actionstart`).
+#[derive(Debug, Serialize)]
+pub struct RuleSetup {
+    pub jail: String,
+    pub action: String,
+    /// Rendered `actionstart`, or `None` when the action has none.
+    pub start: Option<String>,
+    /// Why rendering failed.
+    pub error: Option<String>,
+}
+
+/// The command one action runs for one active ban (`actionban`).
+#[derive(Debug, Serialize)]
+pub struct Rule {
+    pub jail: String,
+    pub action: String,
+    pub ip: IpAddr,
+    /// `inet4` or `inet6`.
+    pub family: &'static str,
+    /// Rendered `actionban` with secrets masked; `None` when rendering failed.
+    pub command: Option<String>,
+    /// Why rendering failed.
+    pub error: Option<String>,
+    pub banned_at: i64,
+    /// `None` = permanent.
+    pub expires_at: Option<i64>,
+}
+
+/// Firewall commands oxguard has rendered for its jails and active bans.
+#[derive(Debug, Serialize)]
+pub struct Rules {
+    pub setup: Vec<RuleSetup>,
+    pub rules: Vec<Rule>,
 }
 
 /// Process-wide counters for `/metrics`.
@@ -909,6 +945,57 @@ impl Engine {
         v
     }
 
+    /// The commands oxguard runs for the active bans: each jail's `actionstart` and, per ban and
+    /// action, the rendered `actionban`. `jail` empty = all jails; `q` is an IP substring.
+    /// Commands pass through `redact_secrets`. Jails that are not built yet have no actions.
+    pub fn rules(&self, jail: &str, q: &str, limit: usize) -> Rules {
+        let jails: Vec<Arc<JailRt>> = self
+            .jails()
+            .into_iter()
+            .filter(|j| j.built && (jail.is_empty() || j.cfg.name == jail))
+            .collect();
+        let mut setup = Vec::new();
+        for j in &jails {
+            for a in &j.actions {
+                let (start, error) = match a.preview_start() {
+                    Ok(c) => (c.map(|c| redact_secrets(&c)), None),
+                    Err(e) => (None, Some(e.to_string())),
+                };
+                setup.push(RuleSetup {
+                    jail: j.cfg.name.clone(),
+                    action: a.name.clone(),
+                    start,
+                    error,
+                });
+            }
+        }
+        let mut rules = Vec::new();
+        for b in self.all_bans(q, jail, limit) {
+            let Some(j) = jails.iter().find(|j| j.cfg.name == b.jail) else {
+                continue;
+            };
+            for a in &j.actions {
+                let (command, error) = match a.preview_ban(&b) {
+                    Ok(None) => continue,
+                    Ok(Some(c)) => (Some(redact_secrets(&c)), None),
+                    Err(e) => (None, Some(e.to_string())),
+                };
+                rules.push(Rule {
+                    jail: b.jail.clone(),
+                    action: a.name.clone(),
+                    ip: b.ip,
+                    family: if b.ip.is_ipv4() { "inet4" } else { "inet6" },
+                    command,
+                    error,
+                    banned_at: b.banned_at,
+                    expires_at: b.expires_at,
+                });
+            }
+        }
+        rules.truncate(limit);
+        Rules { setup, rules }
+    }
+
     /// All active bans, optionally filtered.
     pub fn all_bans(&self, q: &str, jail: &str, limit: usize) -> Vec<Ban> {
         let mut out: Vec<Ban> = self
@@ -1044,6 +1131,148 @@ mod tests {
         d.write("jail.conf", "");
         e.reload().await.unwrap();
         assert_eq!(rec.take(), ["stop"]);
+    }
+
+    fn restore(
+        e: &Engine,
+        jail: &str,
+        ip: &str,
+        banned_at: i64,
+        expires: Option<i64>,
+        matches: &[&str],
+    ) {
+        let j = e.jail(jail).unwrap();
+        lock(&j.state).tracker.restore(Ban {
+            jail: jail.into(),
+            ip: ip.parse().unwrap(),
+            banned_at,
+            expires_at: expires,
+            failures: 3,
+            matches: matches.iter().map(|m| m.to_string()).collect(),
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_lists_one_rule_per_ban_and_action() {
+        let d = Dir::new("rules-basic");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        let t = now();
+        restore(&e, "t", "192.0.2.1", t - 20, Some(t + 3600), &[]);
+        restore(&e, "t", "192.0.2.2", t - 10, Some(t + 3600), &[]);
+        let r = e.rules("", "", 100);
+        assert_eq!(r.setup.len(), 1);
+        assert_eq!(
+            (r.setup[0].jail.as_str(), r.setup[0].action.as_str()),
+            ("t", "rec")
+        );
+        assert_eq!(r.setup[0].start.as_deref(), Some("start"));
+        assert_eq!(r.rules.len(), 2);
+        // newest ban first
+        assert_eq!(r.rules[0].command.as_deref(), Some("ban 192.0.2.2"));
+        assert_eq!(r.rules[1].command.as_deref(), Some("ban 192.0.2.1"));
+        assert_eq!(r.rules[0].family, "inet4");
+        assert_eq!(r.rules[0].action, "rec");
+        assert!(r.rules[0].error.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_ipv6_and_permanent() {
+        let d = Dir::new("rules-v6");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        restore(&e, "t", "2001:db8::9", now() - 5, None, &[]);
+        let r = e.rules("", "", 100);
+        assert_eq!(r.rules.len(), 1);
+        assert_eq!(r.rules[0].family, "inet6");
+        assert_eq!(r.rules[0].expires_at, None);
+        assert_eq!(r.rules[0].command.as_deref(), Some("ban 2001:db8::9"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_redacts_secrets() {
+        let d = Dir::new("rules-secret");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        d.write(
+            "action.d/sec.conf",
+            "[Definition]\nactionban = curl -H \"Authorization: Bearer s3cret\" http://x/<ip>\n",
+        );
+        d.write(
+            "jail.conf",
+            &jail_conf(&d, 3, "t").replace("= rec", "= sec"),
+        );
+        assert!(e.reload().await.unwrap().is_empty());
+        restore(&e, "t", "192.0.2.5", now() - 5, None, &[]);
+        let cmd = e.rules("", "", 100).rules[0].command.clone().unwrap();
+        assert!(cmd.contains("Authorization: ***"), "{cmd}");
+        assert!(!cmd.contains("s3cret"), "{cmd}");
+        assert!(cmd.contains("192.0.2.5"), "{cmd}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_render_error_is_isolated() {
+        let d = Dir::new("rules-err");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        // a log line that spells `<matches>` makes an action that uses `<matches>` unrenderable
+        d.write(
+            "action.d/echoes.conf",
+            "[Definition]\nactionban = log <matches>\n",
+        );
+        d.write(
+            "jail.conf",
+            &jail_conf(&d, 3, "t").replace("= rec", "= rec\n         echoes"),
+        );
+        assert!(e.reload().await.unwrap().is_empty());
+        restore(&e, "t", "192.0.2.6", now() - 5, None, &["<matches>"]);
+        let r = e.rules("", "", 100);
+        assert_eq!(r.rules.len(), 2, "{:?}", r.rules);
+        let ok = r.rules.iter().find(|x| x.action == "rec").unwrap();
+        assert_eq!(ok.command.as_deref(), Some("ban 192.0.2.6"));
+        let bad = r.rules.iter().find(|x| x.action == "echoes").unwrap();
+        assert!(bad.command.is_none());
+        assert!(bad.error.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_unbuilt_jail_has_no_rules() {
+        let d = Dir::new("rules-stub");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        let off = format!(
+            "\n[off]\nenabled = false\nfilter = t\nlogpath = {}/log\naction = rec\n",
+            d.path().display()
+        );
+        d.write("jail.conf", &(jail_conf(&d, 3, "t") + &off));
+        assert!(e.reload().await.unwrap().is_empty());
+        assert!(e.jail("off").is_ok());
+        let r = e.rules("", "", 100);
+        assert!(r.setup.iter().all(|s| s.jail != "off"), "{:?}", r.setup);
+        assert!(r.rules.iter().all(|x| x.jail != "off"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rules_filters_by_jail_and_ip_and_limit() {
+        let d = Dir::new("rules-filter");
+        let rec = Arc::new(Rec::default());
+        let e = engine(&d, &rec).await;
+        let u = jail_conf(&d, 3, "t").replace("[t]", "[u]");
+        d.write("jail.conf", &(jail_conf(&d, 3, "t") + "\n" + &u));
+        assert!(e.reload().await.unwrap().is_empty());
+        let t = now();
+        restore(&e, "t", "192.0.2.1", t - 30, None, &[]);
+        restore(&e, "t", "192.0.2.2", t - 20, None, &[]);
+        restore(&e, "u", "198.51.100.1", t - 10, None, &[]);
+        assert_eq!(e.rules("", "", 100).rules.len(), 3);
+        let only_u = e.rules("u", "", 100);
+        assert_eq!(only_u.rules.len(), 1);
+        assert_eq!(only_u.rules[0].jail, "u");
+        assert!(only_u.setup.iter().all(|s| s.jail == "u"));
+        assert_eq!(e.rules("", "192.0.2.2", 100).rules.len(), 1);
+        let one = e.rules("", "", 1);
+        assert_eq!(one.rules.len(), 1);
+        assert_eq!(one.rules[0].ip.to_string(), "198.51.100.1");
     }
 
     #[tokio::test(flavor = "multi_thread")]
