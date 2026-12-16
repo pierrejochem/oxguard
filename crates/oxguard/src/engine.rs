@@ -408,7 +408,7 @@ impl Engine {
                     // `actionstart` adds its rules again: clear the old ones first. Failing is
                     // fine, after a reboot there is nothing left to remove.
                     if stale {
-                        let _ = a.stop(&*runner);
+                        a.cleanup(&*runner);
                     }
                     a.start(&*runner)
                 }
@@ -858,7 +858,9 @@ impl Engine {
     /// Replace a running jail by one with the same actions but a new filter or settings: stop the
     /// old readers (without `actionstop`), carry the current bans and counters over, start the
     /// new readers.
-    fn hot_swap(&self, old: &Arc<JailRt>, new: JailRt) -> Arc<JailRt> {
+    fn hot_swap(&self, old: &Arc<JailRt>, mut new: JailRt) -> Arc<JailRt> {
+        // the same commands (equal `action_fp`): keep the instances, which know what is set up
+        new.actions = old.actions.clone();
         if let Some(tx) = lock(&old.stop).take() {
             let _ = tx.send(true);
         }
