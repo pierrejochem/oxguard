@@ -3,8 +3,7 @@
 use crate::error::{Error, Result};
 use crate::ini::{parse_spec, substitute_tags, ConfigDir, Ini, Options};
 use crate::tracker::Ban;
-use std::net::IpAddr;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Something that can execute a rendered command line.
 pub trait Runner: Send + Sync {
@@ -106,6 +105,8 @@ pub struct Action {
     pub name: String,
     v4: Options,
     v6: Options,
+    /// Whether `actionstart` has run for IPv6. Shared by clones, which act on the same firewall.
+    v6_started: Arc<Mutex<bool>>,
 }
 
 impl Action {
@@ -185,16 +186,18 @@ impl Action {
             name,
             v4: build(Some("inet4"))?,
             v6: build(Some("inet6"))?,
+            v6_started: Arc::default(),
         })
     }
 
     fn render(&self, key: &str, ban: Option<&Ban>) -> Result<Option<String>> {
-        let ip = ban.map(|b| b.ip);
-        let mut tags = if matches!(ip, Some(IpAddr::V6(_))) {
-            self.v6.clone()
-        } else {
-            self.v4.clone()
-        };
+        let v6 = ban.is_some_and(|b| b.ip.is_ipv6());
+        self.render_family(key, ban, v6)
+    }
+
+    /// Render `key` with the IPv4 or IPv6 options; `ban`, when given, is of the same family.
+    fn render_family(&self, key: &str, ban: Option<&Ban>, v6: bool) -> Result<Option<String>> {
+        let mut tags = if v6 { self.v6.clone() } else { self.v4.clone() };
         if let Some(b) = ban {
             tags.insert("ip".into(), b.ip.to_string());
             tags.insert("failures".into(), b.failures.to_string());
@@ -223,7 +226,18 @@ impl Action {
     }
 
     fn exec(&self, runner: &dyn Runner, key: &str, ban: Option<&Ban>) -> Result<()> {
-        if let Some(cmd) = self.render(key, ban)? {
+        let v6 = ban.is_some_and(|b| b.ip.is_ipv6());
+        self.exec_family(runner, key, ban, v6)
+    }
+
+    fn exec_family(
+        &self,
+        runner: &dyn Runner,
+        key: &str,
+        ban: Option<&Ban>,
+        v6: bool,
+    ) -> Result<()> {
+        if let Some(cmd) = self.render_family(key, ban, v6)? {
             runner
                 .run(&cmd)
                 .map_err(|e| Error::config(format!("action {} {key}: {e}", self.name)))?;
@@ -274,13 +288,42 @@ impl Action {
         }
         out
     }
-    /// Run `actionstart`.
+    /// Whether IPv6 needs its own environment (`[Init?family=inet6]` changes `actionstart`, as
+    /// for the nftables and iptables actions). Like fail2ban, it is then set up when the first
+    /// IPv6 address is banned.
+    fn separate_v6(&self) -> bool {
+        let start = |v6| self.render_family("actionstart", None, v6).ok().flatten();
+        start(true).is_some() && start(true) != start(false)
+    }
+    fn lock_v6(&self) -> MutexGuard<'_, bool> {
+        self.v6_started.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Run `actionstart` (IPv4; IPv6 follows with the first IPv6 ban).
     pub fn start(&self, r: &dyn Runner) -> Result<()> {
         self.exec(r, "actionstart", None)
     }
-    /// Run `actionstop`.
+    /// Run `actionstop`, for IPv6 too if it was started.
     pub fn stop(&self, r: &dyn Runner) -> Result<()> {
-        self.exec(r, "actionstop", None)
+        let v6 = {
+            let mut started = self.lock_v6();
+            if *started {
+                let res = self.exec_family(r, "actionstop", None, true);
+                *started = res.is_err();
+                res
+            } else {
+                Ok(())
+            }
+        };
+        self.exec(r, "actionstop", None).and(v6)
+    }
+    /// Remove whatever an earlier process left behind, in both families. It is unknown which
+    /// were set up, so failures are expected and ignored.
+    pub fn cleanup(&self, r: &dyn Runner) {
+        if self.separate_v6() {
+            let _ = self.exec_family(r, "actionstop", None, true);
+        }
+        *self.lock_v6() = false;
+        let _ = self.exec(r, "actionstop", None);
     }
     /// Run `actioncheck` (the invariant that the start step set up).
     pub fn check(&self, r: &dyn Runner) -> Result<()> {
@@ -292,19 +335,39 @@ impl Action {
             return Ok(false);
         }
         self.exec(r, "actionflush", None)?;
+        if *self.lock_v6() {
+            self.exec_family(r, "actionflush", None, true)?;
+        }
         Ok(true)
     }
     /// Run `actionreload`: the jail was reloaded and this action did not change.
     pub fn reload(&self, r: &dyn Runner) -> Result<()> {
-        self.exec(r, "actionreload", None)
+        self.exec(r, "actionreload", None)?;
+        if *self.lock_v6() {
+            self.exec_family(r, "actionreload", None, true)?;
+        }
+        Ok(())
     }
     /// Like fail2ban: when `actioncheck` fails, run `actionstop` and `actionstart` once to rebuild
     /// the environment, then check again before running `key`.
     fn exec_checked(&self, r: &dyn Runner, key: &str, ban: &Ban) -> Result<()> {
-        if self.defines("actioncheck") && self.check(r).is_err() {
-            let _ = self.stop(r);
-            self.start(r)?;
-            self.check(r)?;
+        let v6 = ban.ip.is_ipv6() && self.separate_v6();
+        if v6 {
+            let mut started = self.lock_v6();
+            if !*started {
+                // nothing was ever added for this family, so there is nothing to remove
+                if key == "actionunban" {
+                    return Ok(());
+                }
+                self.exec_family(r, "actionstart", None, true)?;
+                *started = true;
+            }
+        }
+        let check = |v6| self.exec_family(r, "actioncheck", None, v6);
+        if self.defines("actioncheck") && check(v6).is_err() {
+            let _ = self.exec_family(r, "actionstop", None, v6);
+            self.exec_family(r, "actionstart", None, v6)?;
+            check(v6)?;
         }
         self.exec(r, key, Some(ban))
     }
@@ -563,6 +626,55 @@ mod tests {
             a.preview_ban(&ban("2001:db8::9")).unwrap().unwrap(),
             "six S-strict"
         );
+    }
+
+    const FAMILIES: &str = "[Definition]\nactionstart = start <set>\nactionstop = stop <set>\nactioncheck = check <set>\nactionflush = flush <set>\nactionban = ban <set> <ip>\nactionunban = unban <set> <ip>\n\n[Init]\nset = v4\n\n[Init?family=inet6]\nset = v6\n";
+
+    fn ran(r: &Rec) -> Vec<String> {
+        std::mem::take(&mut *r.0.lock().unwrap())
+    }
+
+    #[test]
+    fn ipv6_is_started_with_the_first_ipv6_ban() {
+        let a = inline(FAMILIES);
+        let r = Rec::default();
+        a.start(&r).unwrap();
+        assert_eq!(ran(&r), ["start v4"]);
+        a.ban(&r, &ban("192.0.2.4")).unwrap();
+        assert_eq!(ran(&r), ["check v4", "ban v4 192.0.2.4"]);
+        a.ban(&r, &ban("2001:db8::9")).unwrap();
+        assert_eq!(ran(&r), ["start v6", "check v6", "ban v6 2001:db8::9"]);
+        // once only, also through a clone
+        a.clone().ban(&r, &ban("2001:db8::a")).unwrap();
+        assert_eq!(ran(&r), ["check v6", "ban v6 2001:db8::a"]);
+        assert!(a.flush(&r).unwrap());
+        assert_eq!(ran(&r), ["flush v4", "flush v6"]);
+        a.stop(&r).unwrap();
+        assert_eq!(ran(&r), ["stop v6", "stop v4"]);
+        a.stop(&r).unwrap();
+        assert_eq!(ran(&r), ["stop v4"]);
+    }
+
+    #[test]
+    fn ipv6_unban_without_a_start_runs_nothing_and_cleanup_covers_both() {
+        let a = inline(FAMILIES);
+        let r = Rec::default();
+        a.unban(&r, &ban("2001:db8::9")).unwrap();
+        assert!(ran(&r).is_empty());
+        a.cleanup(&r);
+        assert_eq!(ran(&r), ["stop v6", "stop v4"]);
+    }
+
+    #[test]
+    fn actions_without_family_options_start_once() {
+        let a =
+            inline("[Definition]\nactionstart = start\nactionstop = stop\nactionban = ban <ip>\n");
+        let r = Rec::default();
+        a.start(&r).unwrap();
+        a.ban(&r, &ban("2001:db8::9")).unwrap();
+        a.stop(&r).unwrap();
+        a.cleanup(&r);
+        assert_eq!(ran(&r), ["start", "ban 2001:db8::9", "stop", "stop"]);
     }
 
     #[test]
