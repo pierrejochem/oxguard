@@ -37,6 +37,9 @@ impl Runner for ShellRunner {
 
 /// Mask credentials in a command line before it is printed.
 ///
+/// Stands in for `<matches>` while tags are expanded; no config text has a NUL.
+const MATCHES_HOLE: &str = "\0matches\0";
+
 /// Dry-run output ends up in logs (for example the system journal), and actions such as
 /// fail2ban-ui's callback carry a secret in a header. A `name: value` pair is masked when the
 /// word before the colon ends in `secret`, `token`, `key`, `password`, `passwd` or
@@ -206,7 +209,9 @@ impl Action {
                 "family".into(),
                 if b.ip.is_ipv4() { "inet4" } else { "inet6" }.into(),
             );
-            tags.insert("matches".into(), shell_quote(&b.matches.join("\n")));
+            // Log text is attacker-controlled: it joins the command only after every configured
+            // tag is expanded, so a tag inside a log line is never looked up again.
+            tags.insert("matches".into(), MATCHES_HOLE.into());
             tags.insert("jail".into(), b.jail.clone());
             if let Some(e) = b.expires_at {
                 tags.insert("bantime".into(), (e - b.banned_at).to_string());
@@ -221,7 +226,13 @@ impl Action {
         }
         match tags.get(key).filter(|v| !v.trim().is_empty()) {
             None => Ok(None),
-            Some(raw) => Ok(Some(substitute_tags(raw, &tags)?)),
+            Some(raw) => {
+                let cmd = substitute_tags(raw, &tags)?;
+                Ok(Some(match ban {
+                    Some(b) => cmd.replace(MATCHES_HOLE, &shell_quote(&b.matches.join("\n"))),
+                    None => cmd,
+                }))
+            }
         }
     }
 
@@ -484,6 +495,57 @@ mod tests {
     fn inline(def: &str) -> Action {
         let ini = Ini::parse(def, "test").unwrap();
         Action::from_ini("t".into(), &ini, &Options::new(), &Options::new()).unwrap()
+    }
+
+    fn ban_with(matches: &[&str]) -> Ban {
+        Ban {
+            matches: matches.iter().map(|m| m.to_string()).collect(),
+            ..ban("192.0.2.4")
+        }
+    }
+
+    // A log line is attacker text: a tag inside it must reach the command as literal text and
+    // never expand to a configured value such as an API key.
+    #[test]
+    fn log_text_tags_are_not_expanded() {
+        let a = inline(
+            "[Definition]\nabuseipdb_apikey = SECRET-KEY\n\
+             actionban = report <ip> <matches> key=<abuseipdb_apikey>\n",
+        );
+        for line in [
+            "<abuseipdb_apikey>",
+            "<<abuseipdb_apikey>>",
+            "<ip> <failures> <jail> <known/abuseipdb_apikey>",
+            "<matches>",
+        ] {
+            let cmd = a.preview_ban(&ban_with(&[line])).unwrap().unwrap();
+            assert!(cmd.contains("key=SECRET-KEY"), "{cmd}");
+            assert_eq!(cmd.matches("SECRET-KEY").count(), 1, "leaked in {cmd}");
+            assert!(cmd.contains(&shell_quote(line)), "{line}: {cmd}");
+        }
+    }
+
+    #[test]
+    fn matches_inside_other_tags_stay_literal() {
+        // `<matches>` reached through another configured tag is still log text
+        let a = inline(
+            "[Definition]\nk = SECRET\nnote = m=<matches>\n\
+             actionban = echo <note> <k>\n",
+        );
+        let cmd = a.preview_ban(&ban_with(&["<k>"])).unwrap().unwrap();
+        assert_eq!(cmd.matches("SECRET").count(), 1, "{cmd}");
+        assert!(cmd.contains("m='<k>'"), "{cmd}");
+    }
+
+    #[test]
+    fn log_text_containing_the_placeholder_is_literal() {
+        let a = inline("[Definition]\nactionban = echo <matches> <matches>\n");
+        let cmd = a
+            .preview_ban(&ban_with(&["\0matches\0 a"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(cmd.matches("a'").count(), 2, "{cmd}");
+        assert_eq!(cmd.matches("\0matches\0 a").count(), 2, "{cmd}");
     }
 
     #[test]
