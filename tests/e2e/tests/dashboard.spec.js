@@ -92,6 +92,17 @@ test('the firewall setup card keeps keyboard focus over a refresh', async ({ pag
   await expect(code).toBeFocused();
 });
 
+test('shows registry data in the WHOIS dialog (demo data)', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('oxguard.refresh', '0'));
+  await page.goto('/?mock=1#/bans');
+  const row = page.locator('tbody tr').first();
+  await row.getByRole('button', { name: /^WHOIS for / }).click();
+  const dlg = page.getByRole('dialog', { name: /^WHOIS for / });
+  await expect(dlg.getByText('Example Hosting B.V.')).toBeVisible();
+  await expect(dlg.locator('dd', { hasText: 'abuse@hosting.example' })).toBeVisible();
+  await expect(dlg.getByText('Full answer')).toBeVisible();
+});
+
 test('lists the e2e jail and opens its detail page', async ({ page }) => {
   await signedIn(page, '#/jails');
   const link = page.getByRole('link', { name: 'e2e', exact: true });
@@ -123,6 +134,14 @@ test('shows a brute force as a ban and unbans it from the UI', async ({ page }) 
   const rule = page.getByRole('row').filter({ hasText: BAD_IP });
   await expect(rule).toBeVisible();
   await expect(rule).toContainText(`banned ${BAD_IP} (family: inet4)`);
+
+  // WHOIS is off in this config, so the dialog says how to turn it on and sends nothing
+  await page.goto('/#/bans');
+  await page.getByRole('row').filter({ hasText: BAD_IP }).getByRole('button', { name: `WHOIS for ${BAD_IP}` }).click();
+  const whois = page.getByRole('dialog', { name: `WHOIS for ${BAD_IP}` });
+  await expect(whois.getByRole('alert')).toContainText('whois = on');
+  await page.keyboard.press('Escape');
+  await page.goto('/#/firewall');
   await expect(rule.getByRole('link', { name: 'e2e' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Setup commands' })).toBeVisible();
   await expect(page.getByText('e2e · dummy')).toBeVisible();

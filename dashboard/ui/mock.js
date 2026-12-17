@@ -313,6 +313,13 @@ export async function handle(method, path, body) {
     const needle = (q.get('q') || '').toLowerCase(), jail = q.get('jail') || '', lim = +q.get('limit') || 500;
     return ok(bans.filter((b) => (!jail || b.jail === jail) && (!needle || b.ip.includes(needle) || b.jail.includes(needle))).sort((a, b) => b.banned_at - a.banned_at).slice(0, lim));
   }
+  if (method === 'GET' && p.startsWith('/whois/')) {
+    const ip = decodeURIComponent(p.slice(7));
+    if (!/^[0-9a-f.:]+$/i.test(ip)) return err(400, `\`${ip}\` is not an IP address`);
+    const net = ip.includes(':') ? ip.replace(/[0-9a-f]*:[0-9a-f]*$/i, ':') + '/32' : ip.split('.').slice(0, 3).join('.') + '.0/24';
+    const info = { ip, server: 'whois.ripe.net', network: 'EXAMPLE-HOSTING-NET', range: ip.includes(':') ? null : ip.split('.').slice(0, 3).join('.') + '.0 - ' + ip.split('.').slice(0, 3).join('.') + '.255', cidr: net, organization: 'Example Hosting B.V. (demo data)', country: countryOf(ip) || 'NL', abuse_contact: 'abuse@hosting.example', created: '2016-04-12', updated: '2023-09-30', raw: `% Demo data, not a real registry answer\ninetnum: ${net}\nnetname: EXAMPLE-HOSTING-NET\nabuse-mailbox: abuse@hosting.example\n` };
+    return ok(info);
+  }
   if (method === 'GET' && p === '/rules') {
     const needle = (q.get('q') || '').toLowerCase(), jail = q.get('jail') || '', lim = +q.get('limit') || 500;
     const cmd = (action, j, ip) => {

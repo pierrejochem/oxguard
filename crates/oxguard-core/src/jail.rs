@@ -229,6 +229,9 @@ pub struct GlobalConfig {
     pub geoip: GeoProvider,
     /// Country database read by the `maxmind` provider.
     pub geoip_db: String,
+    /// WHOIS lookups (`whois = on`). They send the address to a third party, so they are
+    /// off unless this is exactly `on`.
+    pub whois: bool,
 }
 
 /// Load every jail defined under `cfg`.
@@ -279,6 +282,13 @@ pub fn load_global(cfg: &ConfigDir) -> Result<GlobalConfig> {
             .get("geoip_db")
             .cloned()
             .unwrap_or_else(|| "/usr/share/GeoIP/GeoLite2-Country.mmdb".into()),
+        whois: o.get("whois").is_some_and(|v| {
+            let v = v.trim();
+            if !v.eq_ignore_ascii_case("on") && !v.eq_ignore_ascii_case("off") {
+                eprintln!("warning: unknown whois value {v:?}, WHOIS lookups are off");
+            }
+            v.eq_ignore_ascii_case("on")
+        }),
     })
 }
 
@@ -326,6 +336,23 @@ mod tests {
         assert_eq!(load("geoip = off\n").geoip, GeoProvider::Off);
         assert_eq!(load("geoip = ipapi\n").geoip, GeoProvider::Off);
         assert_eq!(load("geoip_db = /x.mmdb\n").geoip_db, "/x.mmdb");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn whois_setting_is_off_unless_switched_on() {
+        let dir = std::env::temp_dir().join(format!("oxguard-whoiscfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |body: &str| {
+            std::fs::write(dir.join("fail2ban.conf"), format!("[Definition]\n{body}")).unwrap();
+            load_global(&ConfigDir::new(dir.to_str().unwrap())).unwrap()
+        };
+        assert!(!load("").whois);
+        assert!(load("whois = on\n").whois);
+        assert!(load("whois = ON\n").whois);
+        assert!(!load("whois = off\n").whois);
+        // an unknown value must never enable a network lookup
+        assert!(!load("whois = yes please\n").whois);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

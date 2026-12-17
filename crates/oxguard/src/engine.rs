@@ -2,6 +2,7 @@
 
 use crate::geoip::Geo;
 use crate::tail;
+use crate::whois::Whois;
 use oxguard_core::action::{redact_secrets, Action, Runner};
 use oxguard_core::db::{Db, Event};
 use oxguard_core::filter::{Filter, FilterDef, Outcome};
@@ -116,6 +117,7 @@ struct Inner {
     cfg: ConfigDir,
     global: RwLock<GlobalConfig>,
     geo: Geo,
+    whois: Whois,
     /// Keeps a slow `reload_global` from applying settings older than a newer one.
     global_reload: Mutex<()>,
     db: tokio::sync::Mutex<Db>,
@@ -231,11 +233,13 @@ impl Engine {
             .unwrap_or_else(|| global.dbfile.clone());
         let db = Db::open(&path).await?;
         let geo = Geo::new(global.geoip, &global.geoip_db);
+        let whois = Whois::new(global.whois);
         let (events, _) = broadcast::channel(512);
         let e = Engine(Arc::new(Inner {
             cfg,
             global: RwLock::new(global),
             geo,
+            whois,
             global_reload: Mutex::new(()),
             db: tokio::sync::Mutex::new(db),
             jails: RwLock::new(BTreeMap::new()),
@@ -276,12 +280,17 @@ impl Engine {
     pub fn geo(&self) -> &Geo {
         &self.0.geo
     }
-    /// Re-read the global settings and apply the GeoIP ones. Reads files: call it from a
+    /// WHOIS lookups.
+    pub fn whois(&self) -> &Whois {
+        &self.0.whois
+    }
+    /// Re-read the global settings and apply the GeoIP and WHOIS ones. Reads files: call it from a
     /// blocking context.
     pub fn reload_global(&self) -> Result<()> {
         let _serial = lock(&self.0.global_reload);
         let g = load_global(&self.0.cfg)?;
         self.0.geo.configure(g.geoip, &g.geoip_db);
+        self.0.whois.configure(g.whois);
         *self.0.global.write().unwrap_or_else(|e| e.into_inner()) = g;
         Ok(())
     }
