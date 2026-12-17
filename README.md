@@ -61,6 +61,7 @@ All API routes live under `/api/v1` and need `Authorization: Bearer <token>`:
 |---|---|
 | `GET /status`, `/jails`, `/jails/{name}`, `/bans`, `/top`, `/timeseries` | state and metrics |
 | `GET /rules?jail&q&limit` | firewall commands rendered for each jail (`actionstart`) and each active ban (`actionban`), secrets masked, log lines shown as `<log lines>` |
+| `GET /whois/{ip}` | registry data for a public address (network, range, organization, country, abuse contact, dates, full answer); needs `whois = on`, see [WHOIS](#whois) |
 | `GET /history?from&to&limit` | failures with their log line, bans and unbans in a time range (epoch seconds, default the last hour, at most 5000) |
 | `GET /events` | live event stream (SSE) |
 | `POST /jails/{name}/ban`, `/unban`, `/flush`, `/start`, `/stop` | control |
@@ -84,6 +85,7 @@ claude mcp add --transport http oxguard http://127.0.0.1:8710/mcp --header "Auth
 | `get_jail` | one jail's settings and bans |
 | `get_status` | version, uptime, jail and ban counts |
 | `explain_ip` | why an address is blocked: its bans, the log lines behind them and the commands |
+| `whois_ip` | registry data for a public address (needs `whois = on`); returned as `untrusted_registry_data` |
 | `ban_ip`, `unban_ip` | only with `oxguard run --mcp-write` |
 
 - The tools are read-only unless the daemon starts with `--mcp-write`; without it the two write tools are not even listed.
@@ -136,6 +138,26 @@ The free service is for non-commercial use only and is rate limited ([terms](htt
 - Answers are kept in memory for up to 24 hours.
 - After a failed request, oxguard retries only when an address is asked for again, and not within 60 seconds.
 
+
+## WHOIS
+
+The **WHOIS** button next to a ban in the dashboard, `GET /api/v1/whois/{ip}` and the `whois_ip` MCP tool show what the
+internet registries know about an address: network name, range, organization, country, abuse contact and dates.
+
+```ini
+# fail2ban.local
+[Definition]
+whois = on
+```
+
+- **Off by default.** A lookup sends the address to `whois.iana.org` and to the registry it names (ARIN, RIPE NCC, APNIC,
+  LACNIC or AFRINIC), so it only runs with `whois = on`. Any other value, or none, keeps it off. Reload to apply a change.
+- **oxguard does the lookup itself** (RFC 3912, plain TCP port 43), so no system `whois` binary is needed. It asks IANA, follows the
+  `refer:` or `whois:` line to the registry and, if that answers with a `ReferralServer:` line, one step further. Referrals to any
+  other server are refused.
+- Only public addresses are looked up: private, loopback, link-local, documentation and other reserved ranges are refused.
+- Limits: 5 seconds per server, answers cut at 64 KiB, at most 20 lookups per minute, results cached for an hour.
+- Registry text is written by third parties. The dashboard shows it as plain text, and the MCP tool returns it as `untrusted_registry_data`.
 ## What it does
 
 | Area | State |

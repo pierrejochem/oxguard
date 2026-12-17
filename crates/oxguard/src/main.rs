@@ -10,6 +10,7 @@ mod pickle;
 mod socket;
 mod tail;
 mod web;
+mod whois;
 
 use clap::{Parser, Subcommand};
 use oxguard_core::action::ShellRunner;

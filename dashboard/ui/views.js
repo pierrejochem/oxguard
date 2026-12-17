@@ -299,13 +299,14 @@ export function jails(root) {
 const expiresCell = (b) => (b.expires_at === null ? badge('warn', 'permanent', true) : fmtIn(b.expires_at));
 const banKey = (b) => b.jail + '|' + b.ip;
 const logButton = (b) => (b.matches && b.matches.length ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'data-fk': 'log-' + banKey(b), 'aria-label': `Log lines for ${b.ip} in ${b.jail}`, onClick: () => showMatches(b) }, 'Log lines') : null);
+const whoisButton = (b) => h('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'data-fk': 'whois-' + banKey(b), 'aria-label': `WHOIS for ${b.ip}`, onClick: () => showWhois(b.ip) }, 'WHOIS');
 const banColumns = (withJail, reload) => [
   { key: 'ip', label: 'IP', type: 'ip', primary: true, cell: (b) => h('span', null, ipCell(b.ip, b.country)) },
   withJail ? { key: 'jail', label: 'Jail', type: 'text', cell: (b) => h('a', { class: 'tag', href: '#/jails/' + encodeURIComponent(b.jail), 'data-fk': 'j-' + banKey(b) }, b.jail) } : null,
   { key: 'banned_at', label: 'Banned at', type: 'time', first: 'desc', cell: (b) => timeEl(b.banned_at, fmtDateTime(b.banned_at)) },
   { key: 'expires_at', label: 'Expires in', type: 'time', get: (b) => (b.expires_at === null ? Infinity : b.expires_at), cell: expiresCell },
   { key: 'failures', label: 'Failures', type: 'num', num: true, cell: (b) => fmtNum(b.failures) },
-  { key: 'actions', label: '', sortable: false, cell: (b) => [logButton(b), ' ', unbanButton(b, reload)] },
+  { key: 'actions', label: '', sortable: false, cell: (b) => [whoisButton(b), ' ', logButton(b), ' ', unbanButton(b, reload)] },
 ].filter(Boolean);
 export const queryInput = (attrs, onQuery) => h('input', { class: 'input', type: 'search', autocomplete: 'off', spellcheck: 'false', onInput: debounce((e) => onQuery(e.target.value.trim()), 150), ...attrs });
 
@@ -500,6 +501,22 @@ export function bans(root, _rest, params = new URLSearchParams()) {
   phone.addEventListener('change', draw);
   const stop = poll(load);
   return () => { stop(); phone.removeEventListener('change', draw); sheet?.close(); };
+}
+// WHOIS text comes from third parties: every value goes in as text, never as markup.
+const WHOIS_FIELDS = [['network', 'Network'], ['range', 'Range'], ['cidr', 'CIDR'], ['organization', 'Organization'], ['country', 'Country'], ['abuse_contact', 'Abuse contact'], ['created', 'Registered'], ['updated', 'Updated']];
+function showWhois(ip) {
+  const body = h('div', { class: 'stack', 'aria-live': 'polite' }, h('p', { class: 'muted' }, `Asking the registries about ${ip}...`));
+  const dlg = openDialog({ title: `WHOIS for ${ip}`, wide: true, body,
+    actions: [h('button', { class: 'btn', type: 'button', onClick: () => dlg.close() }, 'Close')] });
+  api.whois(ip).then((r) => {
+    const rows = WHOIS_FIELDS.filter(([k]) => r[k]);
+    mount(body,
+      h('p', { class: 'muted' }, `Answer from ${r.server}. Written by the registry and its customers; shown as plain text.`),
+      rows.length ? h('dl', { class: 'kv' }, rows.map(([k, label]) => [h('dt', null, label), h('dd', null, r[k])])) : h('p', null, 'No details could be read from the answer.'),
+      h('details', null, h('summary', null, 'Full answer'), h('pre', { class: 'code', tabindex: '0' }, r.raw || '')));
+  }, (e) => {
+    mount(body, h('p', { role: 'alert' }, e.message || 'The lookup failed.'));
+  });
 }
 function showMatches(b) {
   const dlg = openDialog({ title: `Log lines for ${b.ip}`, wide: true,

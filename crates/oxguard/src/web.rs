@@ -29,6 +29,7 @@ pub struct App {
     pub mcp_write: bool,
 }
 
+#[derive(Debug)]
 struct ApiError(StatusCode, String);
 
 impl IntoResponse for ApiError {
@@ -121,6 +122,7 @@ pub fn router(app: App) -> Router {
         .route("/jails/{name}/stop", post(stop))
         .route("/bans", get(bans))
         .route("/rules", get(rules))
+        .route("/whois/{ip}", get(whois))
         .route("/top", get(top))
         .route("/timeseries", get(timeseries))
         .route("/history", get(history))
@@ -311,6 +313,29 @@ async fn bans(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
 }
 
 /// The firewall commands rendered for the jails and active bans.
+/// Registry data for one address. Off unless `whois = on`: the address leaves the machine.
+async fn whois(State(a): State<App>, Path(ip): Path<String>) -> ApiResult {
+    use crate::whois::WhoisError as W;
+    let addr = oxguard_core::net::parse_ip(&ip).ok_or_else(|| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("`{ip}` is not an IP address"),
+        )
+    })?;
+    match a.engine.whois().lookup(addr).await {
+        Ok(info) => Ok(Json(serde_json::to_value(info).unwrap_or_default())),
+        Err(e) => Err(ApiError(
+            match e {
+                W::Disabled => StatusCode::FORBIDDEN,
+                W::NotPublic => StatusCode::UNPROCESSABLE_ENTITY,
+                W::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+                W::Failed(_) => StatusCode::BAD_GATEWAY,
+            },
+            e.to_string(),
+        )),
+    }
+}
+
 async fn rules(State(a): State<App>, Query(q): Query<BansQ>) -> Json<Value> {
     let r = a.engine.rules(
         q.jail.as_deref().unwrap_or(""),
@@ -396,6 +421,7 @@ async fn config(State(a): State<App>) -> Json<Value> {
             "loglevel": g.loglevel,
             "dbpurgeage": format!("{}", g.dbpurgeage),
             "geoip": g.geoip.as_str(),
+            "whois": g.whois,
         },
         "jails": jails,
         "filters": cfg.list_names("filter.d"),
@@ -1024,6 +1050,62 @@ pub(crate) mod tests {
         assert_eq!(v["rules"][0]["ip"], "192.0.2.9");
         assert_eq!(v["rules"][0]["command"], "ban 192.0.2.9");
         assert!(v["rules"][0].get("country").is_some(), "{v}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whois_route_is_off_by_default_and_checks_the_address() {
+        let (dir, a) = rules_app("webwhois-off", false).await;
+        let e = whois(State(a.clone()), Path("8.8.8.8".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.0, StatusCode::FORBIDDEN);
+        assert!(e.1.contains("whois = on"), "{}", e.1);
+        a.engine.whois().configure(true);
+        let e = whois(State(a.clone()), Path("not-an-ip".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.0, StatusCode::BAD_REQUEST);
+        let e = whois(State(a.clone()), Path("192.0.2.9".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.0, StatusCode::UNPROCESSABLE_ENTITY);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whois_route_returns_the_registry_data() {
+        use crate::whois::tests::{fake, ARIN};
+        let (dir, a) = rules_app("webwhois", false).await;
+        let (rir, _) = fake(|_| ARIN.to_string()).await;
+        let r = rir.clone();
+        let (iana, _) = fake(move |_| format!("refer: {r}\n")).await;
+        a.engine.whois().configure(true);
+        a.engine.whois().test_servers(iana, vec![rir]);
+        let Json(v) = whois(State(a.clone()), Path("8.8.4.4".into()))
+            .await
+            .unwrap();
+        assert_eq!(v["ip"], "8.8.4.4");
+        assert_eq!(v["organization"], "Example Hosting, Inc.");
+        assert_eq!(v["country"], "US");
+        assert!(v["raw"].as_str().unwrap().contains("NetRange"), "{v}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whois_route_requires_token() {
+        let (dir, a) = rules_app("webwhois-auth", false).await;
+        assert!(get_status(&a, "/api/v1/whois/8.8.8.8", None)
+            .await
+            .contains("401"));
+        // authenticated, but the setting is off
+        assert!(get_status(
+            &a,
+            "/api/v1/whois/8.8.8.8",
+            Some("a-test-token-of-16-chars")
+        )
+        .await
+        .contains("403"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

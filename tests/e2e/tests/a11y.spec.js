@@ -34,6 +34,10 @@ for (const theme of ['dark', 'light']) {
     await page.locator('tbody tr').first().getByRole('button', { name: /^Log lines/ }).click();
     await check(page, 'log lines');
     await page.keyboard.press('Escape');
+    await page.locator('tbody tr').first().getByRole('button', { name: /^WHOIS for / }).click();
+    await expect(page.getByRole('dialog').getByText('Example Hosting B.V.')).toBeVisible();
+    await check(page, 'whois');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k');
     await check(page, 'palette');
     await page.keyboard.press('Escape');
