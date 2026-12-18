@@ -182,18 +182,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-6) var(--space-5); flex-wrap: wrap; }
 .dialog-wide { width: min(880px, calc(100vw - 32px)); }
 .drawer { margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(760px, 100vw); border-radius: var(--radius-lg) 0 0 var(--radius-lg); border-right: 0; }
-.drawer[open] { display: flex; flex-direction: column; transition-duration: var(--dur-slow); }
+.drawer[open] { transition-duration: var(--dur-slow); }
 .drawer .dialog-body { flex: 1; color: var(--text); }
-/* Enter: @starting-style. Exit: openDialog adds .closing, waits for the transition, then closes. Exits are faster than enters. */
+/* Enter only: @starting-style. A closed dialog is removed at once: the page must be usable the moment it closes, and a fading
+   copy would still match as a visible dialog (it broke the token prompt and the e2e suite). */
 .dialog::backdrop { opacity: 1; transition: opacity var(--dur-base) var(--ease-out); }
 @starting-style {
   .dialog[open] { opacity: 0; transform: scale(var(--ox-pop-scale)); }
   .drawer[open] { transform: translateX(var(--ox-slide)); }
   .dialog[open]::backdrop { opacity: 0; }
 }
-.dialog.closing { opacity: 0; transform: scale(var(--ox-pop-scale)); transition-duration: var(--dur-exit); }
-.drawer.closing { transform: translateX(var(--ox-slide)); transition-duration: 220ms; }
-.dialog.closing::backdrop { opacity: 0; transition-duration: var(--dur-exit); }
 
 /* ---------- Empty states ---------- */
 .empty { text-align: center; padding: var(--space-12) var(--space-6); color: var(--text-2); display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }

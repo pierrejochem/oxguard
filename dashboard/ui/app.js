@@ -44,8 +44,7 @@ onUnauthorized(() => {
   const input = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', spellcheck: 'false', id: 'auth-tok', placeholder: 'Paste the API token' });
   const form = h('form', { onSubmit: (e) => { e.preventDefault(); if (!input.value.trim()) return input.focus(); setToken(input.value.trim()); dlg.close(); route(); } },
     field('API token', input, 'This server asked for a bearer token. It stays in this tab only (sessionStorage).', 'auth-tok'));
-  // onClosing, not onClose: a 401 that arrives during the exit fade (wrong token) must reopen the prompt.
-  const dlg = openDialog({ title: 'Token required', body: form, onClosing: () => { authOpen = false; },
+  const dlg = openDialog({ title: 'Token required', body: form, onClose: () => { authOpen = false; },
     actions: [h('button', { class: 'btn', type: 'button', onClick: () => dlg.close() }, 'Not now'), h('button', { class: 'btn btn-primary', type: 'button', onClick: () => form.requestSubmit() }, 'Continue')] });
   input.focus();
 });

@@ -172,27 +172,13 @@ function transitionMs(el) {
 }
 
 // ---------- dialogs (native <dialog>: focus trap + Esc come from the browser) ----------
-export function openDialog({ title, body, actions = [], wide = false, drawer = false, onClose, onClosing, labelledBy }) {
+export function openDialog({ title, body, actions = [], wide = false, drawer = false, onClose, labelledBy }) {
   const dlg = h('dialog', { class: 'dialog' + (wide ? ' dialog-wide' : '') + (drawer ? ' drawer' : '') });
   const tid = 'dlg' + Math.random().toString(36).slice(2, 7);
   dlg.setAttribute('aria-labelledby', labelledBy || tid);
   dlg.append(h('div', { class: 'dialog-head' }, h('h2', { id: tid }, title)), h('div', { class: 'dialog-body' }, body));
   if (actions.length) dlg.append(h('div', { class: 'dialog-foot' }, actions));
   dlg.addEventListener('close', () => { dlg.remove(); onClose && onClose(); });
-  // Exit animation: .closing fades it out, then the real close() runs. Esc, backdrop clicks and buttons all come through here.
-  const nativeClose = dlg.close.bind(dlg);
-  dlg.close = (value) => {
-    if (!dlg.open || dlg.classList.contains('closing')) return;
-    dlg.classList.add('closing');
-    dlg.inert = true; dlg.setAttribute('aria-hidden', 'true'); // a closing dialog must not be announced, focused or matched as a second dialog
-    onClosing && onClosing(); // for state that must reset when closing starts, not 150ms later
-    const done = () => { if (dlg.open) nativeClose(value); };
-    const ms = transitionMs(dlg);
-    if (!ms) return done();
-    dlg.addEventListener('transitionend', (e) => { if (e.target === dlg && !e.pseudoElement) done(); });
-    setTimeout(done, ms + 100);
-  };
-  dlg.addEventListener('cancel', (e) => { e.preventDefault(); dlg.close(); });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // backdrop click
   document.body.append(dlg);
   dlg.showModal();
