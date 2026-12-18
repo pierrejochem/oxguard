@@ -172,7 +172,7 @@ function transitionMs(el) {
 }
 
 // ---------- dialogs (native <dialog>: focus trap + Esc come from the browser) ----------
-export function openDialog({ title, body, actions = [], wide = false, drawer = false, onClose, labelledBy }) {
+export function openDialog({ title, body, actions = [], wide = false, drawer = false, onClose, onClosing, labelledBy }) {
   const dlg = h('dialog', { class: 'dialog' + (wide ? ' dialog-wide' : '') + (drawer ? ' drawer' : '') });
   const tid = 'dlg' + Math.random().toString(36).slice(2, 7);
   dlg.setAttribute('aria-labelledby', labelledBy || tid);
@@ -184,6 +184,8 @@ export function openDialog({ title, body, actions = [], wide = false, drawer = f
   dlg.close = (value) => {
     if (!dlg.open || dlg.classList.contains('closing')) return;
     dlg.classList.add('closing');
+    dlg.inert = true; dlg.setAttribute('aria-hidden', 'true'); // a closing dialog must not be announced, focused or matched as a second dialog
+    onClosing && onClosing(); // for state that must reset when closing starts, not 150ms later
     const done = () => { if (dlg.open) nativeClose(value); };
     const ms = transitionMs(dlg);
     if (!ms) return done();
