@@ -282,7 +282,7 @@ export async function handle(method, path, body) {
   let m;
   if (method === 'GET' && p === '/status') {
     const act = Object.values(jails).filter((j) => j.running).length;
-    return ok({ version: '0.5.1', uptime_s: now() - START, jails_total: Object.keys(jails).length, jails_active: act, banned_current: bans.length, failures_current: Object.values(jails).reduce((a, j) => a + j.currently_failed, 0), failures_total: failuresTotal, bans_total: bansTotal });
+    return ok({ version: '0.6.0', uptime_s: now() - START, jails_total: Object.keys(jails).length, jails_active: act, banned_current: bans.length, failures_current: Object.values(jails).reduce((a, j) => a + j.currently_failed, 0), failures_total: failuresTotal, bans_total: bansTotal });
   }
   if (method === 'GET' && p === '/jails') return ok(Object.values(jails).map(jailView));
   if ((m = /^\/jails\/([^/]+)$/.exec(p)) && method === 'GET') {
