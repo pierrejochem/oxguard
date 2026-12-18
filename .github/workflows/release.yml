@@ -53,7 +53,7 @@ jobs:
             docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest sh -c 'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /dist/'"$(basename "$pkg")"' && oxguard --version && oxguard -c /etc/oxguard check'
           else
             # the official Arch image has no arm64 build: check the package contents and run the binary from it
-            sudo apt-get install -y -qq libarchive-tools zstd >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools zstd >/dev/null
             tmp=$(mktemp -d)
             bsdtar -xf "$pkg" -C "$tmp"
             grep -q '^arch = aarch64' "$tmp/.PKGINFO"
