@@ -147,11 +147,28 @@ export function toast(message, kind = 'ok', ms = 5000) {
   }
   const t = h('div', { class: `toast toast-${kind}`, role: kind === 'error' ? 'alert' : null },
     h('div', { class: 'toast-msg' }, message),
-    h('button', { class: 'btn btn-ghost btn-sm btn-icon', type: 'button', 'aria-label': 'Dismiss', onClick: () => t.remove() }, icon('close')));
+    h('button', { class: 'btn btn-ghost btn-sm btn-icon', type: 'button', 'aria-label': 'Dismiss', onClick: () => removeToast(t) }, icon('close')));
   t.querySelector('svg').style.cssText = 'width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2';
   region.append(t);
-  if (ms) setTimeout(() => t.remove(), ms);
-  while (region.children.length > 4) region.firstChild.remove();
+  if (ms) setTimeout(() => removeToast(t), ms);
+  const live = () => region.querySelectorAll('.toast:not(.leaving)');
+  while (live().length > 4) removeToast(live()[0]);
+}
+/** Fade a toast out (faster than it came in), then remove it. */
+function removeToast(t) {
+  if (!t.isConnected || t.classList.contains('leaving')) return;
+  t.classList.add('leaving');
+  const done = () => t.remove();
+  const ms = transitionMs(t);
+  if (!ms) return done();
+  t.addEventListener('transitionend', (e) => { if (e.target === t) done(); });
+  setTimeout(done, ms + 100); // fallback: transitionend can lag on a slow frame or never come in a hidden tab
+}
+/** Longest transition running on el, in ms (0 = none, so there is nothing to wait for). */
+function transitionMs(el) {
+  const cs = getComputedStyle(el), num = (s) => s.split(',').map((x) => parseFloat(x) * (x.includes('ms') ? 1 : 1000));
+  const d = num(cs.transitionDuration), l = num(cs.transitionDelay);
+  return Math.max(0, ...d.map((x, i) => (x || 0) + (l[i % l.length] || 0)));
 }
 
 // ---------- dialogs (native <dialog>: focus trap + Esc come from the browser) ----------
@@ -361,3 +378,19 @@ export function sparkline(values) {
 
 /** Debounce helper */
 export function debounce(fn, ms = 250) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+// ---------- tooltips: once one is open, the next opens with no delay ----------
+if (typeof document !== 'undefined') {
+  let warm, cool;
+  const tip = (e) => e.target instanceof Element ? e.target.closest('[data-tip]') : null;
+  document.addEventListener('pointerover', (e) => {
+    if (!tip(e)) return;
+    clearTimeout(cool);
+    if (!document.documentElement.hasAttribute('data-tip-warm')) { clearTimeout(warm); warm = setTimeout(() => document.documentElement.setAttribute('data-tip-warm', ''), 300); }
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!tip(e) || (e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-tip]'))) return;
+    clearTimeout(warm);
+    cool = setTimeout(() => document.documentElement.removeAttribute('data-tip-warm'), 400);
+  });
+}

@@ -67,7 +67,10 @@
   --dur-fast: 120ms;
   --dur-base: 200ms;
   --dur-slow: 320ms;
-  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-exit: 150ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Movement distances. Reduced motion zeroes them, so entrances become plain fades. */
+  --ox-pop-scale: 0.97; --ox-slide: 24px; --ox-toast-shift: 8px; --ox-tip-scale: 0.97; --ox-press-scale: 0.97;
 
   /* ---------- Layout ---------- */
   --sidebar-w: 232px;
@@ -241,7 +244,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
+  :root { --ox-pop-scale: 1; --ox-slide: 0px; --ox-toast-shift: 0px; --ox-tip-scale: 1; --ox-press-scale: 1; }
 }
 
 /* Opaque fallbacks: user preference, the dashboard's "Reduced" glass setting, and browsers without backdrop-filter. */
