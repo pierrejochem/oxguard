@@ -2806,9 +2806,9 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sdjournal"
-version = "0.1.25"
+version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "279cb71227f9ec18c89d8eab6057fa64dfad6e383820da759a1170b695200763"
+checksum = "8e0837ebd06adeb170d8d9e8a5ef3fdf7c1f9af40258169d2bbc41095e4c9da5"
 dependencies = [
  "lz4_flex 0.14.2",
  "memmap2",
