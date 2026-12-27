@@ -27,5 +27,5 @@ ureq = { version = "3", default-features = false }
 
 [dev-dependencies]
 # writes real journal files for the follow test; test-only, not part of the binary
-systemd-journal-sdk = "0.10"
+systemd-journal-sdk = "0.11"
 uuid = "1"
